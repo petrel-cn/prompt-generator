@@ -12,10 +12,16 @@ namespace PromptGenerator
         public const string AppFolderName = "prompt-generator";
 
         /// <summary>程序版本号（与 CHANGELOG 保持一致）。</summary>
-        public const string AppVersion = "2.1.0";
+        public const string AppVersion = "2.2.0";
 
-        /// <summary>配置结构版本；旧 config.json 缺该键时视为 0，用于识别升级并重置提示词。</summary>
-        public const int SchemaVersion = 2;
+        /// <summary>配置结构版本；旧 config.json 缺该键时视为 0，用于识别升级并迁移配置。</summary>
+        public const int SchemaVersion = 3;
+
+        /// <summary>提示词重置的配置版本分界：只有低于该版本的配置才执行 2.0 的提示词重置策略。</summary>
+        public const int PromptResetSchemaVersion = 2;
+
+        /// <summary>便携数据目录名（位于 EXE 同级目录下）。</summary>
+        public const string DataDirName = "data";
 
         /// <summary>版权声明（MIT 许可证）。</summary>
         public const string CopyrightLine = "Copyright (c) 2026 petrel-cn & LanZi";
@@ -29,11 +35,17 @@ namespace PromptGenerator
         /// <summary>默认模型名。</summary>
         public const string Model = "deepseek-flash";
 
-        /// <summary>对话补全接口。</summary>
-        public const string ChatUrl = "https://api.deepseek.com/chat/completions";
+        /// <summary>提示词缓存条数默认值。</summary>
+        public const int CacheLimitDefault = 20;
 
-        /// <summary>余额查询接口。</summary>
-        public const string BalanceUrl = "https://api.deepseek.com/user/balance";
+        /// <summary>提示词缓存条数下限。</summary>
+        public const int CacheLimitMin = 1;
+
+        /// <summary>提示词缓存条数上限。</summary>
+        public const int CacheLimitMax = 100;
+
+        /// <summary>缓存条目时间的存储与显示格式（含秒，避免同一分钟多条分不清）。</summary>
+        public const string CacheTimeFormat = "yyyy-MM-dd HH:mm:ss";
 
         /// <summary>单次请求超时（毫秒）。</summary>
         public const int TimeoutMs = 30000;
@@ -149,6 +161,24 @@ namespace PromptGenerator
                 return size.ToString() + " 磅（默认）";
             }
             return size.ToString() + " 磅";
+        }
+
+        /// <summary>把配置中的缓存条数钳制到合法范围：缺失（0）回落默认值，越界钳制到上下限。</summary>
+        public static int NormalizeCacheLimit(int value)
+        {
+            if (value <= 0)
+            {
+                return CacheLimitDefault;
+            }
+            if (value < CacheLimitMin)
+            {
+                return CacheLimitMin;
+            }
+            if (value > CacheLimitMax)
+            {
+                return CacheLimitMax;
+            }
+            return value;
         }
 
         /// <summary>把配置中的思考模式值归一化为受支持的值。</summary>

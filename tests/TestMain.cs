@@ -11,8 +11,8 @@ using System.Text.RegularExpressions;
 using PromptGenerator;
 
 /// <summary>
-/// 离线回归测试。直接编译项目源码（Defaults / JsonUtil / DeepSeekClient / ImageUtil / Storage），
-/// 不联网、不触碰 %APPDATA%，可反复执行。
+/// 离线回归测试。直接编译项目源码（Defaults / JsonUtil / Providers / ApiClient / ImageUtil / Storage），
+/// 不联网、不触碰用户数据目录，可反复执行。
 ///
 /// 覆盖范围：
 ///   - JSON 序列化/反序列化（含中文与 emoji 保真、[ScriptIgnore] 不泄露明文 Key）
@@ -50,6 +50,9 @@ internal static class TestMain
         ImageUtilTests();
         RetryTests();
         RemoveEntryTests();
+        ProvidersTests();
+        CacheTests();
+        DataDirTests();
         AtomicWriteTests();
         DpapiTests();
 
@@ -86,8 +89,15 @@ internal static class TestMain
 
     private static void ConstantsTests()
     {
-        Check("版本号为 2.1.0", Defaults.AppVersion == "2.1.0", Defaults.AppVersion);
-        Check("配置结构版本为 2", Defaults.SchemaVersion == 2, Defaults.SchemaVersion.ToString());
+        Check("版本号为 2.2.0", Defaults.AppVersion == "2.2.0", Defaults.AppVersion);
+        Check("配置结构版本为 3", Defaults.SchemaVersion == 3, Defaults.SchemaVersion.ToString());
+        Check("缓存条数默认 20、范围 1~100",
+            Defaults.CacheLimitDefault == 20 && Defaults.CacheLimitMin == 1 && Defaults.CacheLimitMax == 100,
+            Defaults.CacheLimitDefault + "/" + Defaults.CacheLimitMin + "/" + Defaults.CacheLimitMax);
+        Check("缓存条数归一化：0 回落默认、越界钳制",
+            Defaults.NormalizeCacheLimit(0) == 20 && Defaults.NormalizeCacheLimit(20) == 20
+            && Defaults.NormalizeCacheLimit(300) == 100 && Defaults.NormalizeCacheLimit(-5) == 20,
+            Defaults.NormalizeCacheLimit(0) + "/" + Defaults.NormalizeCacheLimit(300) + "/" + Defaults.NormalizeCacheLimit(-5));
         Check("额外指令标签常量", Defaults.ExtraInstructionTag == "<额外指令>:", Defaults.ExtraInstructionTag);
         Check("Pony Mode 标签常量", Defaults.PonyModeTag == "<Pony Mode>", Defaults.PonyModeTag);
         Check("Pony 显示前缀常量", Defaults.PonyDisplayPrefix == "<Pony> ", Defaults.PonyDisplayPrefix);
@@ -106,9 +116,10 @@ internal static class TestMain
         Check("查看窗口默认 800×800",
             Defaults.ViewWindowWidth == 800 && Defaults.ViewWindowHeight == 800,
             Defaults.ViewWindowWidth + "x" + Defaults.ViewWindowHeight);
-        Check("thumbs 目录位于应用目录下",
-            Storage.ThumbsDir == Path.Combine(Storage.AppDir, "thumbs"),
-            Storage.ThumbsDir);
+        Check("便携数据目录位于 EXE 同级 data 下",
+            Storage.GetPortableDataDir("C:\\app") == Path.Combine("C:\\app", "data")
+            && Defaults.DataDirName == "data",
+            Storage.GetPortableDataDir("C:\\app"));
 
         // 字号：基准 9 磅，可选 N、N+1 … N+4 共 5 档
         Check("字号基准 9 磅、5 档、上限 13",
@@ -391,14 +402,35 @@ internal static class TestMain
             fresh.viewWindow.listWidth + "/" + fresh.viewWindow.sourceHeight);
         Check("新建配置的字号默认为基准字号",
             fresh.fontSize == Defaults.FontSizeBase, fresh.fontSize.ToString());
+        Check("新建配置的缓存条数默认为 20",
+            fresh.cacheLimit == Defaults.CacheLimitDefault, fresh.cacheLimit.ToString());
+        Check("新建配置默认只有一条内置 DeepSeek",
+            fresh.apiConfigs != null && fresh.apiConfigs.Count == 0, "构造后应为空列表，Normalize 后补齐");
+        fresh.Normalize();
+        Check("Normalize 后自动补齐内置 DeepSeek 配置",
+            fresh.apiConfigs.Count == 1 && fresh.apiConfigs[0].id == Providers.DeepSeekId
+            && fresh.apiConfigs[0].type == Providers.TypeDeepSeek && fresh.activeId == Providers.DeepSeekId,
+            fresh.apiConfigs.Count + " 条");
 
-        // 旧 config.json：无 schemaVersion、无 viewWindow
-        AppConfig legacy = JsonUtil.Deserialize<AppConfig>(
-            "{\"keyName\":\"DeepSeek\",\"model\":\"deepseek-flash\",\"thinking\":\"disabled\","
-            + "\"window\":{\"x\":10,\"y\":20,\"width\":920,\"height\":640}}");
+        // 旧 config.json：无 apiConfigs、无 schemaVersion、无 viewWindow
+        string legacyJson = "{\"keyName\":\"MyDS\",\"apiKeyProtected\":\"QUJD\",\"model\":\"deepseek-chat\",\"thinking\":\"high\","
+            + "\"window\":{\"x\":10,\"y\":20,\"width\":920,\"height\":640}}";
+        AppConfig legacy = JsonUtil.Deserialize<AppConfig>(legacyJson);
         Check("旧 config.json 可反序列化且 schemaVersion 视为 0",
             legacy != null && legacy.schemaVersion == 0, "取值异常");
+        MethodInfo miMigrate = typeof(Storage).GetMethod("MigrateLegacySingleConfig", BindingFlags.NonPublic | BindingFlags.Static);
+        Check("找到 MigrateLegacySingleConfig", miMigrate != null, "反射失败");
+        if (miMigrate != null)
+        {
+            miMigrate.Invoke(null, new object[] { legacy, legacyJson });
+        }
         legacy.Normalize();
+        Check("旧单配置迁移为内置 DeepSeek 条目且字段保留",
+            legacy.apiConfigs.Count == 1 && legacy.apiConfigs[0].id == Providers.DeepSeekId
+            && legacy.apiConfigs[0].name == "MyDS" && legacy.apiConfigs[0].model == "deepseek-chat"
+            && legacy.apiConfigs[0].thinking == "high" && legacy.apiConfigs[0].apiKeyProtected == "QUJD"
+            && legacy.activeId == Providers.DeepSeekId,
+            "迁移结果异常");
         Check("旧 config.json 自动补齐 viewWindow",
             legacy.viewWindow != null && legacy.viewWindow.width == Defaults.ViewWindowWidth,
             "未补齐");
@@ -439,11 +471,14 @@ internal static class TestMain
         Check("字号为负数时回落基准",
             oddFont.fontSize == Defaults.FontSizeBase, oddFont.fontSize.ToString());
 
-        // 序列化包含 2.0 新键
+        // 序列化包含 2.0 新键与 2.2.0 新键
         string json = JsonUtil.Serialize(new AppConfig());
         Check("config.json 含 schemaVersion、viewWindow 与 fontSize",
             json.IndexOf("\"schemaVersion\"") >= 0 && json.IndexOf("\"viewWindow\"") >= 0
             && json.IndexOf("\"fontSize\"") >= 0, json);
+        Check("config.json 含 apiConfigs、activeId 与 cacheLimit",
+            json.IndexOf("\"apiConfigs\"") >= 0 && json.IndexOf("\"activeId\"") >= 0
+            && json.IndexOf("\"cacheLimit\"") >= 0, json);
         Check("viewWindow 的派生属性不入 JSON", json.IndexOf("HasPosition") < 0, json);
 
         // 升级重置判定：必须只在「文件不存在」或「旧版本配置」时为 true，
@@ -454,7 +489,9 @@ internal static class TestMain
             Storage.ShouldResetPrompt(true, 0), "未触发升级重置");
         Check("提示词重置：旧版本配置（schemaVersion=1）",
             Storage.ShouldResetPrompt(true, 1), "未触发升级重置");
-        Check("提示词重置：已达当前版本（=2）不重置",
+        Check("提示词重置：已达 2.0 版本（schemaVersion=2）不重置",
+            !Storage.ShouldResetPrompt(true, 2), "会误重置用户提示词");
+        Check("提示词重置：2.2.0（schemaVersion=3）升级不重置",
             !Storage.ShouldResetPrompt(true, Defaults.SchemaVersion), "会误重置用户提示词");
         Check("提示词重置：更高版本不重置",
             !Storage.ShouldResetPrompt(true, Defaults.SchemaVersion + 1), "会误重置用户提示词");
@@ -553,11 +590,11 @@ internal static class TestMain
 
     #endregion
 
-    #region DeepSeekClient 解析
+    #region ApiClient 解析
 
     private static object InvokePrivate(string name, object[] args)
     {
-        MethodInfo mi = typeof(DeepSeekClient).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo mi = typeof(ApiClient).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static);
         if (mi == null)
         {
             throw new InvalidOperationException("找不到私有方法 " + name);
@@ -600,36 +637,55 @@ internal static class TestMain
         Check("提取 error.message", msg == "Authentication Fails, Your api key is invalid", msg);
 
         // 错误归一化
-        object[] a7 = new object[] { 401, errBody, "", null };
+        object[] a7 = new object[] { 401, errBody, "", "api.deepseek.com", null };
         bool unauthorized = (bool)InvokePrivate("DescribeError", a7);
         Check("401 归类为鉴权失败并带服务端说明",
-            unauthorized && ((string)a7[3]).IndexOf("API Key 无效或未配置") >= 0
-            && ((string)a7[3]).IndexOf("Authentication Fails") >= 0, (string)a7[3]);
+            unauthorized && ((string)a7[4]).IndexOf("API Key 无效或未配置") >= 0
+            && ((string)a7[4]).IndexOf("Authentication Fails") >= 0, (string)a7[4]);
 
-        object[] a8 = new object[] { 402, "{\"error\":{\"message\":\"Insufficient Balance\"}}", "", null };
+        object[] a8 = new object[] { 402, "{\"error\":{\"message\":\"Insufficient Balance\"}}", "", "api.deepseek.com", null };
         InvokePrivate("DescribeError", a8);
-        Check("402 提示余额不足", ((string)a8[3]).IndexOf("余额不足") >= 0, (string)a8[3]);
+        Check("402 提示余额不足", ((string)a8[4]).IndexOf("余额不足") >= 0, (string)a8[4]);
 
-        object[] a9 = new object[] { 422, "{\"error\":{\"message\":\"Model Not Exist\"}}", "", null };
+        object[] a9 = new object[] { 422, "{\"error\":{\"message\":\"Model Not Exist\"}}", "", "api.openai.com", null };
         InvokePrivate("DescribeError", a9);
-        Check("422 提示模型名可能失效", ((string)a9[3]).IndexOf("模型名可能已失效") >= 0, (string)a9[3]);
+        Check("422 提示模型名可能失效", ((string)a9[4]).IndexOf("模型名可能已失效") >= 0, (string)a9[4]);
 
-        object[] a10 = new object[] { 429, "", "", null };
+        object[] a10 = new object[] { 429, "", "", "api.deepseek.com", null };
         InvokePrivate("DescribeError", a10);
-        Check("429 提示限流", ((string)a10[3]).IndexOf("请求过于频繁") >= 0, (string)a10[3]);
+        Check("429 提示限流", ((string)a10[4]).IndexOf("请求过于频繁") >= 0, (string)a10[4]);
 
-        object[] a11 = new object[] { 503, "", "", null };
+        object[] a11 = new object[] { 503, "", "", "api.deepseek.com", null };
         InvokePrivate("DescribeError", a11);
-        Check("503 提示服务不可用", ((string)a11[3]).IndexOf("服务暂时不可用") >= 0, (string)a11[3]);
+        Check("503 提示服务不可用", ((string)a11[4]).IndexOf("服务暂时不可用") >= 0, (string)a11[4]);
 
-        object[] a12 = new object[] { 0, "", "网络错误：请求超时（30 秒），请稍后重试。", null };
+        object[] a12 = new object[] { 0, "", "网络错误：请求超时（30 秒），请稍后重试。", "api.deepseek.com", null };
         InvokePrivate("DescribeError", a12);
-        Check("网络异常原样反馈", ((string)a12[3]).IndexOf("请求超时") >= 0, (string)a12[3]);
+        Check("网络异常原样反馈", ((string)a12[4]).IndexOf("请求超时") >= 0, (string)a12[4]);
 
         // error 为数组时不泄露 CLR 类型名
-        object[] a13 = new object[] { 400, "{\"error\":[{\"message\":\"boom\"}]}", "", null };
+        object[] a13 = new object[] { 400, "{\"error\":[{\"message\":\"boom\"}]}", "", "api.deepseek.com", null };
         InvokePrivate("DescribeError", a13);
-        Check("error 为数组时错误文案不含类型名", ((string)a13[3]).IndexOf("System.") < 0, (string)a13[3]);
+        Check("error 为数组时错误文案不含类型名", ((string)a13[4]).IndexOf("System.") < 0, (string)a13[4]);
+
+        // 模型列表解析（OpenAI 标准 data[].id 与 models[] 两种格式）
+        object[] m1 = new object[] { "{\"data\":[{\"id\":\"gpt-4o\"},{\"id\":\"gpt-4o-mini\"}]}", null, null };
+        bool mok1 = (bool)InvokePrivate("TryParseModels", m1);
+        List<string> mlist1 = m1[1] as List<string>;
+        Check("模型列表解析 data[].id",
+            mok1 && mlist1 != null && mlist1.Count == 2 && mlist1[0] == "gpt-4o" && mlist1[1] == "gpt-4o-mini",
+            mok1 ? (mlist1 == null ? "null" : mlist1.Count.ToString()) : (string)m1[2]);
+
+        object[] m2 = new object[] { "{\"models\":[\"llama3\",\"qwen2\"]}", null, null };
+        bool mok2 = (bool)InvokePrivate("TryParseModels", m2);
+        List<string> mlist2 = m2[1] as List<string>;
+        Check("模型列表解析 models[] 字符串数组",
+            mok2 && mlist2 != null && mlist2.Count == 2 && mlist2[0] == "llama3",
+            mok2 ? (mlist2 == null ? "null" : mlist2.Count.ToString()) : (string)m2[2]);
+
+        object[] m3 = new object[] { "{\"data\":[]}", null, null };
+        bool mok3 = (bool)InvokePrivate("TryParseModels", m3);
+        Check("空模型列表判定为失败", !mok3 && ((string)m3[2]).Length > 0, "未拦截");
 
         // 余额：文档示例
         string bal = "{\"is_available\":true,\"balance_infos\":[{\"currency\":\"CNY\",\"total_balance\":\"110.00\",\"granted_balance\":\"10.00\",\"topped_up_balance\":\"100.00\"}]}";
@@ -664,14 +720,14 @@ internal static class TestMain
         Check("数字型金额不崩溃", bok6 && ((string)b6[1]) == "\uFFE5110", bok6 ? (string)b6[1] : (string)b6[2]);
 
         // 请求体：思考模式开关（无图片）
-        DeepSeekClient off = new DeepSeekClient("sk-x", "deepseek-flash", "disabled");
+        ApiClient off = new ApiClient("sk-x", "deepseek-flash", "disabled");
         Dictionary<string, object> offBody = (Dictionary<string, object>)InvokeInstance(off, "BuildChatBody", new object[] { "SYS", "用户输入", null });
         Dictionary<string, object> offThinking = offBody["thinking"] as Dictionary<string, object>;
         Check("disabled 模式 thinking.type=disabled",
             offThinking != null && JsonUtil.GetString(offThinking, "type") == "disabled", "结构异常");
         Check("disabled 模式不发送 reasoning_effort", !offBody.ContainsKey("reasoning_effort"), "含该字段");
 
-        DeepSeekClient on = new DeepSeekClient("sk-x", "deepseek-flash", "max");
+        ApiClient on = new ApiClient("sk-x", "deepseek-flash", "max");
         Dictionary<string, object> onBody = (Dictionary<string, object>)InvokeInstance(on, "BuildChatBody", new object[] { "SYS", "用户输入", null });
         Dictionary<string, object> onThinking = onBody["thinking"] as Dictionary<string, object>;
         Check("max 模式 thinking.type=enabled",
@@ -680,11 +736,22 @@ internal static class TestMain
             onBody.ContainsKey("reasoning_effort") && (string)onBody["reasoning_effort"] == "max", "缺失或值错");
 
         // 非法思考模式值被归一化为 disabled
-        DeepSeekClient bad = new DeepSeekClient("sk-x", "deepseek-flash", "ultra");
+        ApiClient bad = new ApiClient("sk-x", "deepseek-flash", "ultra");
         Dictionary<string, object> badBody = (Dictionary<string, object>)InvokeInstance(bad, "BuildChatBody", new object[] { "SYS", "x", null });
         Dictionary<string, object> badThinking = badBody["thinking"] as Dictionary<string, object>;
         Check("非法思考模式归一化为 disabled",
             badThinking != null && JsonUtil.GetString(badThinking, "type") == "disabled", "未归一化");
+
+        // OpenAI 兼容：关闭思考不发任何思考字段，开启时只发 reasoning_effort（不发 thinking）
+        ApiClient oaiOff = new ApiClient("sk-x", "gpt-4o", "disabled", Providers.TypeOpenAI, "https://api.openai.com/v1");
+        Dictionary<string, object> oaiOffBody = (Dictionary<string, object>)InvokeInstance(oaiOff, "BuildChatBody", new object[] { "SYS", "x", null });
+        Check("OpenAI 兼容关闭思考不发 thinking 与 reasoning_effort",
+            !oaiOffBody.ContainsKey("thinking") && !oaiOffBody.ContainsKey("reasoning_effort"), "含未知字段");
+        ApiClient oaiOn = new ApiClient("sk-x", "gpt-4o", "high", Providers.TypeOpenAI, "https://api.openai.com/v1");
+        Dictionary<string, object> oaiOnBody = (Dictionary<string, object>)InvokeInstance(oaiOn, "BuildChatBody", new object[] { "SYS", "x", null });
+        Check("OpenAI 兼容开启思考只发 reasoning_effort",
+            !oaiOnBody.ContainsKey("thinking") && oaiOnBody.ContainsKey("reasoning_effort")
+            && (string)oaiOnBody["reasoning_effort"] == "high", "字段不符");
 
         // 缓存友好：system 在 messages[0]，且 system 与 user 相邻
         IList msgs = onBody["messages"] as IList;
@@ -711,7 +778,7 @@ internal static class TestMain
 
     private static void ImageRequestTests()
     {
-        DeepSeekClient client = new DeepSeekClient("sk-x", "deepseek-flash", "disabled");
+        ApiClient client = new ApiClient("sk-x", "deepseek-flash", "disabled");
         byte[] png = new byte[] { 0x89, 0x50, 0x4E, 0x47 };
         ImagePayload payload = new ImagePayload(png, "image/png");
         string dataUrl = "data:image/png;base64," + Convert.ToBase64String(png);
@@ -805,10 +872,12 @@ internal static class TestMain
             Regex.IsMatch(name, "^[0-9a-f]{32}\\.png$"), name);
         Check("缩略图文件名各不相同", ImageUtil.NewThumbFileName() != name, "重复");
 
-        // 删除辅助对空值安全
-        ImageUtil.TryDeleteThumb(null);
-        ImageUtil.TryDeleteThumb("");
-        ImageUtil.TryDeleteThumb("..\\..\\evil.png");
+        // 删除辅助对空值安全（使用显式目录，避免触碰真实数据目录）
+        ImageUtil.TryDeleteThumbIn(null, null);
+        ImageUtil.TryDeleteThumbIn("", "");
+        ImageUtil.TryDeleteThumbIn("C:\\tmp-thumbs", null);
+        ImageUtil.TryDeleteThumbIn("C:\\tmp-thumbs", "");
+        ImageUtil.TryDeleteThumbIn("C:\\tmp-thumbs", "..\\..\\evil.png");
         Check("删除辅助对 null / 空 / 穿越路径不抛异常", true, "");
 
         string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tmp-image");
@@ -994,8 +1063,8 @@ internal static class TestMain
 
     private static void RetryTests()
     {
-        MethodInfo miStatus = typeof(DeepSeekClient).GetMethod("IsRetryableStatus", BindingFlags.NonPublic | BindingFlags.Static);
-        MethodInfo miTransport = typeof(DeepSeekClient).GetMethod("IsRetryableTransport", BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo miStatus = typeof(ApiClient).GetMethod("IsRetryableStatus", BindingFlags.NonPublic | BindingFlags.Static);
+        MethodInfo miTransport = typeof(ApiClient).GetMethod("IsRetryableTransport", BindingFlags.NonPublic | BindingFlags.Static);
 
         Check("429 可重试", (bool)miStatus.Invoke(null, new object[] { 429 }), "no");
         Check("503 可重试", (bool)miStatus.Invoke(null, new object[] { 503 }), "no");
@@ -1086,6 +1155,283 @@ internal static class TestMain
     private static void RecordSaver(List<SavedEntry> entries)
     {
         _savedForWrite = entries;
+    }
+
+    #endregion
+
+    #region 服务商与地址拼装
+
+    private static void ProvidersTests()
+    {
+        Check("类型归一化：deepseek 保留、其余按 openai 兼容",
+            Providers.NormalizeType("deepseek") == "deepseek"
+            && Providers.NormalizeType("DEEPSEEK") == "deepseek"
+            && Providers.NormalizeType("openai") == "openai"
+            && Providers.NormalizeType("") == "openai"
+            && Providers.NormalizeType("unknown") == "openai", "判定错误");
+        Check("仅 DeepSeek 支持余额",
+            Providers.SupportsBalance(Providers.TypeDeepSeek) && !Providers.SupportsBalance(Providers.TypeOpenAI), "判定错误");
+        Check("地址归一化去除首尾空白与末尾斜杠",
+            Providers.NormalizeBaseUrl("  https://api.openai.com/v1/// ") == "https://api.openai.com/v1",
+            Providers.NormalizeBaseUrl("  https://api.openai.com/v1/// "));
+        Check("地址校验：http/https 合法，其它非法",
+            Providers.IsValidBaseUrl("https://api.openai.com/v1")
+            && Providers.IsValidBaseUrl("http://localhost:11434/v1")
+            && !Providers.IsValidBaseUrl("ftp://example.com")
+            && !Providers.IsValidBaseUrl("not a url")
+            && !Providers.IsValidBaseUrl(""), "判定错误");
+        Check("对话地址拼装：追加 /chat/completions",
+            Providers.BuildChatUrl("https://api.openai.com/v1") == "https://api.openai.com/v1/chat/completions"
+            && Providers.BuildChatUrl("https://api.openai.com/v1/") == "https://api.openai.com/v1/chat/completions",
+            Providers.BuildChatUrl("https://api.openai.com/v1"));
+        Check("已填完整对话地址时原样使用",
+            Providers.BuildChatUrl("https://api.deepseek.com/chat/completions") == "https://api.deepseek.com/chat/completions",
+            Providers.BuildChatUrl("https://api.deepseek.com/chat/completions"));
+        Check("模型列表与余额地址拼装",
+            Providers.BuildModelsUrl("https://api.deepseek.com") == "https://api.deepseek.com/models"
+            && Providers.BuildBalanceUrl("https://api.deepseek.com") == "https://api.deepseek.com/user/balance"
+            && Providers.BuildModelsUrl("https://x.test/v1/models") == "https://x.test/v1/models",
+            Providers.BuildModelsUrl("https://api.deepseek.com"));
+        Check("主机名提取",
+            Providers.GetHost("https://api.openai.com/v1") == "api.openai.com"
+            && Providers.GetHost("bad") == "", Providers.GetHost("https://api.openai.com/v1"));
+
+        ApiConfig custom = new ApiConfig();
+        custom.Normalize();
+        Check("自定义配置默认值：openai 类型、默认地址与名称、模型留空",
+            custom.type == Providers.TypeOpenAI
+            && custom.baseUrl == Providers.OpenAIDefaultBaseUrl
+            && custom.name == Providers.CustomDefaultName
+            && custom.model == "" && custom.thinking == Defaults.ThinkingDisabled,
+            custom.type + "/" + custom.baseUrl + "/" + custom.name);
+
+        ApiConfig badUrl = new ApiConfig();
+        badUrl.type = Providers.TypeOpenAI;
+        badUrl.baseUrl = "not-a-url";
+        badUrl.thinking = "odd";
+        badUrl.Normalize();
+        Check("非法地址回落默认、非法思考模式归一化",
+            badUrl.baseUrl == Providers.OpenAIDefaultBaseUrl && badUrl.thinking == Defaults.ThinkingDisabled,
+            badUrl.baseUrl + "/" + badUrl.thinking);
+
+        ApiConfig ds = new ApiConfig();
+        ds.type = Providers.TypeDeepSeek;
+        ds.Normalize();
+        Check("DeepSeek 配置默认地址与默认模型",
+            ds.baseUrl == Providers.DeepSeekBaseUrl && ds.model == Providers.DeepSeekDefaultModel,
+            ds.baseUrl + "/" + ds.model);
+
+        ApiConfig withModels = new ApiConfig();
+        withModels.id = "with-models";
+        withModels.type = Providers.TypeOpenAI;
+        withModels.baseUrl = "https://x.test/v1";
+        withModels.model = "b";
+        withModels.models = new List<string>();
+        withModels.models.Add("b");
+        withModels.models.Add("a");
+        withModels.models.Add("a");
+        withModels.models.Add("  c  ");
+        withModels.models.Add("");
+        withModels.Normalize();
+        Check("模型列表归一化：去空串、去重、保序",
+            withModels.models.Count == 3 && withModels.models[0] == "b"
+            && withModels.models[1] == "a" && withModels.models[2] == "c",
+            withModels.models.Count + " 项");
+        ApiConfig cloned = withModels.Clone();
+        cloned.models.Add("d");
+        Check("配置拷贝不共享模型列表",
+            withModels.models.Count == 3 && cloned.models.Count == 4, "列表被共享");
+        string modelsJson = JsonUtil.Serialize(withModels);
+        ApiConfig modelsBack = JsonUtil.Deserialize<ApiConfig>(modelsJson);
+        Check("模型列表随配置序列化往返",
+            modelsJson.IndexOf("\"models\"") >= 0 && modelsBack.models != null
+            && modelsBack.models.Count == 3 && modelsBack.models[0] == "b",
+            modelsJson);
+        ApiConfig noModels = new ApiConfig();
+        noModels.Normalize();
+        Check("旧配置缺失模型列表时补为空列表", noModels.models != null && noModels.models.Count == 0, "未补齐");
+
+        AppConfig dup = new AppConfig();
+        ApiConfig c1 = new ApiConfig();
+        c1.id = "same";
+        c1.type = Providers.TypeOpenAI;
+        c1.baseUrl = "https://a.test/v1";
+        c1.model = "m1";
+        ApiConfig c2 = c1.Clone();
+        dup.apiConfigs.Add(c1);
+        dup.apiConfigs.Add(c2);
+        dup.activeId = "missing";
+        dup.Normalize();
+        Check("重复 id 自动去重且 activeId 无效时回落第一条",
+            dup.apiConfigs.Count == 2 && dup.apiConfigs[0].id != dup.apiConfigs[1].id
+            && dup.activeId == dup.apiConfigs[0].id,
+            dup.apiConfigs[0].id + "/" + dup.apiConfigs[1].id + "/" + dup.activeId);
+    }
+
+    #endregion
+
+    #region 提示词缓存
+
+    private static void CacheTests()
+    {
+        CacheEntry a = new CacheEntry();
+        a.time = "2026-12-25 10:00:00";
+        a.content = "a";
+        CacheEntry b = new CacheEntry();
+        b.time = "2026-12-25 09:00:00";
+        b.content = "b";
+        CacheEntry c = new CacheEntry();
+        c.time = "2026-12-25 08:00:00";
+        c.content = "c";
+        List<CacheEntry> old = new List<CacheEntry>();
+        old.Add(b);
+        old.Add(c);
+
+        List<CacheEntry> inserted = Storage.InsertCacheEntry(old, a, 3);
+        Check("缓存插入：新条目在最前（最新在上）",
+            inserted.Count == 3 && inserted[0].content == "a" && inserted[1].content == "b" && inserted[2].content == "c",
+            "顺序异常");
+        Check("缓存插入不修改原列表", old.Count == 2 && old[0].content == "b", old.Count + " 条");
+
+        List<CacheEntry> trimmed = Storage.InsertCacheEntry(old, new CacheEntry(), 2);
+        Check("超上限丢弃最旧（末尾）的一条",
+            trimmed.Count == 2 && trimmed[1].content == "b", trimmed.Count + " 条");
+        List<CacheEntry> trimmed2 = Storage.TrimCache(inserted, 2);
+        Check("裁剪保留最新的在前两条",
+            trimmed2.Count == 2 && trimmed2[0].content == "a" && trimmed2[1].content == "b",
+            trimmed2.Count + " 条");
+
+        List<int> pick = new List<int>();
+        pick.Add(0);
+        pick.Add(2);
+        List<CacheEntry> removed = Storage.RemoveCacheIndices(inserted, pick);
+        Check("批量删除缓存：保留未选中项且原列表不变",
+            removed.Count == 1 && removed[0].content == "b" && inserted.Count == 3, removed.Count + " 条");
+        Check("缓存删除越界/空值安全",
+            Storage.RemoveCacheIndices(inserted, new List<int>()).Count == 3
+            && Storage.RemoveCacheIndices(null, pick).Count == 0, "异常");
+
+        List<CacheEntry> committed;
+        string error;
+        bool ok = Storage.TryRemoveCacheIndices(inserted, pick, FailCacheSaver, out committed, out error);
+        Check("缓存批量删除写盘失败时不提交",
+            !ok && committed == null && error.Length > 0 && inserted.Count == 3, ok + " / " + error);
+
+        _cacheForWrite = null;
+        ok = Storage.TryRemoveCacheIndices(inserted, pick, RecordCacheSaver, out committed, out error);
+        Check("缓存批量删除写盘成功时交出同一份新列表",
+            ok && committed != null && committed.Count == 1 && object.ReferenceEquals(_cacheForWrite, committed),
+            ok ? "提交异常" : error);
+
+        Check("缓存条目空时间显示占位", new CacheEntry().Display == "（无时间）", new CacheEntry().Display);
+
+        string json = JsonUtil.Serialize(a);
+        CacheEntry back = JsonUtil.Deserialize<CacheEntry>(json);
+        Check("缓存条目序列化往返（时间/输入/内容/图片/Pony）",
+            back.time == a.time && back.content == "a" && back.source == "" && back.imagePath == "", json);
+        Check("缓存列表派生属性 Display 不写入 JSON", json.IndexOf("Display") < 0, json);
+    }
+
+    private static List<CacheEntry> _cacheForWrite;
+
+    private static void FailCacheSaver(List<CacheEntry> entries)
+    {
+        throw new IOException("模拟缓存写盘失败");
+    }
+
+    private static void RecordCacheSaver(List<CacheEntry> entries)
+    {
+        _cacheForWrite = entries;
+    }
+
+    #endregion
+
+    #region 数据目录与迁移
+
+    private static void DataDirTests()
+    {
+        string root = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "tmp-datadir");
+        if (Directory.Exists(root))
+        {
+            Directory.Delete(root, true);
+        }
+        Directory.CreateDirectory(root);
+        try
+        {
+            string probeDir = Path.Combine(root, "writable");
+            Check("可写目录探测返回 true", Storage.IsDirectoryWritable(probeDir), "不可写");
+            string[] leftover = Directory.GetFiles(probeDir, ".write-test-*");
+            Check("写探针完成后已清理干净", leftover.Length == 0, leftover.Length + " 个残留");
+
+            string blocker = Path.Combine(root, "blocker-file");
+            File.WriteAllText(blocker, "x");
+            Check("不可写路径（父路径是文件）返回 false", !Storage.IsDirectoryWritable(blocker), "竟判定可写");
+
+        Check("迁移判定：仅便携目录尚无配置且旧目录有配置时迁移",
+                Storage.ShouldMigrate(true, false, true)
+                && !Storage.ShouldMigrate(true, true, true)
+                && !Storage.ShouldMigrate(true, false, false)
+                && !Storage.ShouldMigrate(false, false, true), "判定错误");
+
+            Check("内置服务商旧名矫正：空名/与模型同名/默认模型名视为旧值",
+                Storage.IsStaleBuiltInName("", "deepseek-flash")
+                && Storage.IsStaleBuiltInName("deepseek-flash", "deepseek-flash")
+                && Storage.IsStaleBuiltInName("DEEPSEEK-FLASH", "custom-model")
+                && !Storage.IsStaleBuiltInName("DeepSeek", "deepseek-flash")
+                && !Storage.IsStaleBuiltInName("我的 DeepSeek", "deepseek-flash"), "判定错误");
+
+            // 迁移：旧目录存在数据、便携目录为空
+            string exeDir = Path.Combine(root, "exe");
+            Directory.CreateDirectory(exeDir);
+            string roaming = Path.Combine(root, "roaming");
+            Directory.CreateDirectory(roaming);
+            File.WriteAllText(Path.Combine(roaming, "config.json"), "{}");
+            File.WriteAllText(Path.Combine(roaming, "prompt.txt"), "p");
+            File.WriteAllText(Path.Combine(roaming, "saved.json"), "[]");
+            string roamingThumbs = Path.Combine(roaming, "thumbs");
+            Directory.CreateDirectory(roamingThumbs);
+            File.WriteAllText(Path.Combine(roamingThumbs, "t.png"), "png");
+
+            bool migrated;
+            string migratedFrom;
+            string resolved = Storage.ResolveDataDir(exeDir, roaming, out migrated, out migratedFrom);
+            string portable = Storage.GetPortableDataDir(exeDir);
+            Check("便携目录可写且旧目录有数据：迁移到 EXE 同级 data 目录",
+                string.Equals(resolved, portable, StringComparison.OrdinalIgnoreCase)
+                && migrated && migratedFrom == roaming,
+                resolved + " / migrated=" + migrated);
+            Check("迁移复制 config/prompt/saved/thumbs",
+                File.Exists(Path.Combine(portable, "config.json"))
+                && File.Exists(Path.Combine(portable, "prompt.txt"))
+                && File.Exists(Path.Combine(portable, "saved.json"))
+                && File.Exists(Path.Combine(portable, "thumbs", "t.png")), "文件不齐");
+            Check("迁移后旧目录原件保留（可回退旧版）",
+                File.Exists(Path.Combine(roaming, "config.json"))
+                && File.Exists(Path.Combine(roamingThumbs, "t.png")), "旧文件被删");
+
+            // 再次启动：便携目录已有 config.json，不再迁移
+            string resolved2 = Storage.ResolveDataDir(exeDir, roaming, out migrated, out migratedFrom);
+            Check("便携目录已有配置时不重复迁移",
+                string.Equals(resolved2, portable, StringComparison.OrdinalIgnoreCase) && !migrated,
+                resolved2 + " / migrated=" + migrated);
+
+            // 便携目录不可写：回落旧目录
+            string blockedExe = blocker;
+            string resolved3 = Storage.ResolveDataDir(blockedExe, roaming, out migrated, out migratedFrom);
+            Check("EXE 目录不可写时回落到旧用户目录",
+                resolved3 == roaming && !migrated, resolved3);
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(root, true);
+            }
+            catch (Exception)
+            {
+                // 清理失败不影响测试结论
+            }
+        }
     }
 
     #endregion

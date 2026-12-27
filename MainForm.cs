@@ -40,7 +40,9 @@ namespace PromptGenerator
 
         private StatusStrip _status;
         private ToolStripStatusLabel _lblKey;
+        private ToolStripStatusLabel _lblModel;
         private ToolStripStatusLabel _lblMode;
+        private ToolStripStatusLabel _sepBalance;
         private ToolStripStatusLabel _lblBalance;
 
         private System.Windows.Forms.Timer _geomTimer;
@@ -83,6 +85,7 @@ namespace PromptGenerator
             _lastIsPony = false;
 
             BuildUi();
+            AppIcon.Apply(this);
             ApplyGeometry();
 
             _geomTimer = new System.Windows.Forms.Timer();
@@ -323,12 +326,20 @@ namespace PromptGenerator
         private void BuildStatusStrip()
         {
             _lblKey = new ToolStripStatusLabel();
-            _lblKey.Text = "密钥：" + Defaults.KeyName;
-            _lblKey.ToolTipText = "点击刷新余额";
+            _lblKey.Text = "服务商：" + Defaults.KeyName;
+            _lblKey.ToolTipText = "当前服务商（在「配置」中修改）｜点击刷新";
             _lblKey.Click += OnStatusClick;
 
             ToolStripStatusLabel sep1 = new ToolStripStatusLabel();
             sep1.Text = "｜";
+
+            _lblModel = new ToolStripStatusLabel();
+            _lblModel.Text = "模型：" + Defaults.Model;
+            _lblModel.ToolTipText = "当前模型（在「配置」中修改）｜点击刷新";
+            _lblModel.Click += OnStatusClick;
+
+            ToolStripStatusLabel sepModel = new ToolStripStatusLabel();
+            sepModel.Text = "｜";
 
             _lblMode = new ToolStripStatusLabel();
             _lblMode.Text = "思考：" + Defaults.ThinkingShortName(Defaults.ThinkingDefault);
@@ -337,6 +348,7 @@ namespace PromptGenerator
 
             ToolStripStatusLabel sep2 = new ToolStripStatusLabel();
             sep2.Text = "｜";
+            _sepBalance = sep2;
 
             _lblBalance = new ToolStripStatusLabel();
             _lblBalance.Text = "余额：" + _balanceText;
@@ -348,6 +360,8 @@ namespace PromptGenerator
             _status.Dock = DockStyle.Fill;
             _status.Items.Add(_lblKey);
             _status.Items.Add(sep1);
+            _status.Items.Add(_lblModel);
+            _status.Items.Add(sepModel);
             _status.Items.Add(_lblMode);
             _status.Items.Add(sep2);
             _status.Items.Add(_lblBalance);
@@ -682,6 +696,14 @@ namespace PromptGenerator
             RefreshStatusLabels();
             RefreshBalance();
 
+            if (Storage.JustMigrated)
+            {
+                MessageBox.Show(this,
+                    "已将旧版本的数据迁移到便携目录：\r\n" + Storage.AppDir + "\r\n\r\n"
+                    + "旧数据仍保留在原处（确认无误后可手动删除）：\r\n" + Storage.MigratedFromDir,
+                    "数据迁移", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+
             if (Storage.DecryptFailed || Storage.ConfigLoadFailed)
             {
                 MessageBox.Show(this, Storage.DecryptMessage, "绘图提示词生成器",
@@ -803,7 +825,8 @@ namespace PromptGenerator
             }
 
             AppConfig cfg = Storage.Config;
-            if (string.IsNullOrEmpty(cfg.apiKeyPlain))
+            ApiConfig active = cfg.GetActiveApi();
+            if (active == null || (string.IsNullOrEmpty(active.apiKeyPlain) && active.IsDeepSeek))
             {
                 DialogResult choice = MessageBox.Show(this,
                     "尚未配置 API Key，是否现在打开配置？", "绘图提示词生成器",
@@ -843,8 +866,11 @@ namespace PromptGenerator
             _lastIsPony = Defaults.ContainsPonyMode(_txtInput.Text);
             _lastImagePath = hasImage ? _currentImagePath : string.Empty;
             ImagePayload payload = hasImage ? _imagePayload : null;
+            string cacheSource = input;
+            bool cacheIsPony = _lastIsPony;
+            string cacheImagePath = _lastImagePath;
 
-            DeepSeekClient client = new DeepSeekClient(cfg.apiKeyPlain, cfg.model, cfg.thinking);
+            ApiClient client = new ApiClient(active);
 
             SetBusy(true);
 
@@ -863,18 +889,35 @@ namespace PromptGenerator
                 SafeInvoke(delegate
                 {
                     SetBusy(false);
-                    HandleGenerateResult(result);
+                    HandleGenerateResult(result, cacheSource, cacheIsPony, cacheImagePath);
                 });
             });
         }
 
-        private void HandleGenerateResult(GenerateResult result)
+        private void HandleGenerateResult(GenerateResult result, string cacheSource, bool cacheIsPony, string cacheImagePath)
         {
             if (result.Success)
             {
                 _txtOutput.Text = Defaults.ToDisplayNewlines(result.Content);
                 _txtOutput.SelectionStart = 0;
                 _txtOutput.SelectionLength = 0;
+
+                // 生成成功后无论是否保存，均先写入提示词缓存（最新的在最前）
+                try
+                {
+                    CacheEntry entry = new CacheEntry();
+                    entry.time = DateTime.Now.ToString(Defaults.CacheTimeFormat);
+                    entry.source = cacheSource == null ? string.Empty : cacheSource;
+                    entry.content = Defaults.ToUnixNewlines(result.Content);
+                    entry.imagePath = cacheImagePath == null ? string.Empty : cacheImagePath;
+                    entry.isPony = cacheIsPony;
+                    Storage.AddCacheEntry(entry, Storage.Config.cacheLimit);
+                }
+                catch (Exception)
+                {
+                    // 缓存写入失败不得影响生成结果展示
+                }
+
                 RefreshBalance();
                 return;
             }
@@ -1029,10 +1072,12 @@ namespace PromptGenerator
 
         private void OnAboutClick(object sender, EventArgs e)
         {
+            string dataLocation = Storage.IsPortableDataDir ? "（便携，EXE 同级 data 目录）" : "（用户目录）";
             string text =
                 "绘图提示词生成器 v" + Defaults.AppVersion + "\r\n" +
                 Defaults.CopyrightLine + "\r\n" +
                 "MIT License（详见随附的 LICENSE 文件：" + Defaults.LicenseUrl + "）\r\n\r\n" +
+                "数据目录：" + Storage.AppDir + "\r\n" + dataLocation + "\r\n\r\n" +
                 "本软件按“原样”提供，不附带任何明示或暗示的担保。";
             MessageBox.Show(this, text, "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
@@ -1073,9 +1118,10 @@ namespace PromptGenerator
 
         private void RefreshStatusLabels()
         {
-            AppConfig cfg = Storage.Config;
-            _lblKey.Text = "密钥：" + cfg.keyName;
-            _lblMode.Text = "思考：" + Defaults.ThinkingShortName(cfg.thinking);
+            ApiConfig active = Storage.GetActiveConfig();
+            _lblKey.Text = "服务商：" + (active == null ? Defaults.KeyName : active.name);
+            _lblModel.Text = "模型：" + (active == null ? Defaults.Model : active.model);
+            _lblMode.Text = "思考：" + Defaults.ThinkingShortName(active == null ? Defaults.ThinkingDefault : active.thinking);
             UpdateBalanceText();
         }
 
@@ -1096,6 +1142,22 @@ namespace PromptGenerator
 
         private void UpdateBalanceText()
         {
+            ApiConfig active = Storage.GetActiveConfig();
+            bool supportsBalance = active != null && Providers.SupportsBalance(active.type);
+            // 自定义 API 一律不显示余额
+            if (_sepBalance != null)
+            {
+                _sepBalance.Visible = supportsBalance;
+            }
+            if (_lblBalance != null)
+            {
+                _lblBalance.Visible = supportsBalance;
+            }
+            if (!supportsBalance)
+            {
+                return;
+            }
+
             if (_busy)
             {
                 _lblBalance.Text = "生成中…";
@@ -1110,7 +1172,7 @@ namespace PromptGenerator
             _lblBalance.ToolTipText = string.IsNullOrEmpty(_balanceDetail) ? "点击刷新余额" : _balanceDetail;
         }
 
-        /// <summary>刷新余额：未配置 Key 时直接提示，否则后台查询。</summary>
+        /// <summary>刷新余额：仅 DeepSeek 支持；未配置 Key 时直接提示，否则后台查询。</summary>
         private void RefreshBalance()
         {
             if (_busy || _loadingBalance || IsDisposed)
@@ -1118,7 +1180,16 @@ namespace PromptGenerator
                 return;
             }
 
-            string key = Storage.Config.apiKeyPlain;
+            ApiConfig active = Storage.GetActiveConfig();
+            if (active == null || !Providers.SupportsBalance(active.type))
+            {
+                _balanceText = string.Empty;
+                _balanceDetail = string.Empty;
+                UpdateBalanceText();
+                return;
+            }
+
+            string key = active.apiKeyPlain;
             if (string.IsNullOrEmpty(key))
             {
                 _balanceText = "未配置 Key";
@@ -1127,6 +1198,7 @@ namespace PromptGenerator
                 return;
             }
 
+            string baseUrl = active.baseUrl;
             _loadingBalance = true;
             UpdateBalanceText();
 
@@ -1135,7 +1207,7 @@ namespace PromptGenerator
                 BalanceResult result = null;
                 try
                 {
-                    result = DeepSeekClient.QueryBalance(key);
+                    result = ApiClient.QueryBalance(key, baseUrl);
                 }
                 catch (Exception ex)
                 {

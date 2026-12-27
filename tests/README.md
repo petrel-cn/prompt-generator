@@ -11,7 +11,7 @@ tests\run.cmd
 ## 特点
 
 - **零依赖**：只用系统自带的 `csc.exe`，不装测试框架、不导入 dll
-- **不联网、不写用户数据**：不调用 DeepSeek 接口，不触碰 `%APPDATA%\prompt-generator\`；临时文件只建在 `tests\bin\tmp-atomic\`、`tests\bin\tmp-image\` 并在测试结束时删除
+- **不联网、不写用户数据**：不调用 API 接口，不触碰 `%APPDATA%\prompt-generator\` 与 EXE 同级 `data\`；临时文件只建在 `tests\bin\` 下并在测试结束时删除
 - **可测私有逻辑**：通过反射调用 `private static` 方法（`TryExtractContent`、`TryParseBalance`、`DescribeError`、`IsRetryableStatus`、`BuildChatBody`、`WriteFileAtomic` 等），不用为了测试把接口改成 `public`
 - **测行为不测实现**：改实现不必改测试；断言失败会打印实际值，便于定位
 
@@ -36,8 +36,13 @@ tests\run.cmd
 | 原子写 | 首次创建、覆盖已有文件、无 `.tmp`/`.bak` 残留、目标被占用时抛异常且旧内容仍在 |
 | 保存列表删除 | `Storage.RemoveEntryAt` 纯函数：返回移除后的新列表且原列表不变、删除首 / 中 / 尾条、越界下标不误删、空列表与 null 安全；`Storage.TryRemoveEntryAt` 事务函数：写盘委托抛异常时返回 false、不交出提交结果且原列表不变，写盘成功时交出的就是交给写盘的那份新列表，未提供写盘委托按失败处理。**注意**：`ViewForm` 的删除流程本身（调用事务函数并替换列表引用）不在本套件的编译范围内，靠带写盘失败注入的 GUI harness 兜底 |
 | DPAPI | 密文不含明文、加解密往返、密文篡改后抛异常 |
+| 服务商与地址 | 类型归一化（deepseek / 其余按 openai）、仅 DeepSeek 支持余额、地址归一化与校验（http/https）、chat/models/balance 地址拼装、完整路径原样保留、主机提取；ApiConfig 默认值与非法值回落、模型列表归一化/拷贝/序列化往返与旧配置补齐、内置服务商旧名矫正、AppConfig 重复 id 去重与 activeId 回落 |
+| OpenAI 兼容请求体 | 关闭思考不发 thinking 与 reasoning_effort；开启时只发 reasoning_effort（不发 thinking）；模型列表解析 data[].id 与 models[] 字符串数组、空列表判定失败 |
+| 提示词缓存 | 插入最前（最新在上）且原列表不变、超上限丢最旧、裁剪、多下标删除、写盘失败不提交 / 成功交出同一份列表、Display 不入 JSON、序列化往返 |
+| 数据目录与迁移 | 可写探测与探针清理、不可写路径返回 false、迁移判定矩阵、首次迁移复制 config/prompt/saved/thumbs 且保留原件、不重复迁移、EXE 目录不可写时回落旧目录 |
+| 旧配置迁移 | 顶层旧字段迁移为内置 DeepSeek 条目（名称/模型/思考/密文均保留）；`ShouldResetPrompt` 只在 2.0 之前版本重置（2 与 3 均不重置） |
 
-当前共 203 项断言（`PASS=203 FAIL=0`）。
+当前共 254 项断言（`PASS=254 FAIL=0`）。
 
 ## 覆盖不到（必须人工验证）
 

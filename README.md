@@ -11,7 +11,10 @@
 - **额外指令 / Pony Mode**：「额外指令」勾选后自动在输入末尾追加 `<额外指令>:` 标签；「Pony Mode」自动追加 `<Pony Mode>`（位于额外指令下方），输出 Pony 格式正面提示词，保存列表的标题带 `<Pony>` 前缀
 - **系统提示词可自己改**：`prompt.txt` 纯文本，改完即生效，与任何外部工具链无关
 - **文本区字号可选**：9 / 10 / 11 / 12 / 13 磅，只作用于主窗口与查看窗口的「用户输入」「英文提示词」
-- **独立 API Key**：仅支持 DeepSeek，不与其它软件共享凭据，密文存储
+- **独立 API Key**：内置 DeepSeek 为默认配置，并可添加多条自定义 OpenAI 兼容接口（名称 / API 地址 / 模型 / API Key / 思考模式），可切换当前使用的配置；各配置的 API Key 独立密文存储
+- **提示词缓存**：每次生成成功（无论是否保存）自动写入缓存，默认保留 20 条（可在配置中改为 1~100 条），最新的排在最上，支持多选删除与保存到正式列表
+- **便携存储**：数据目录优先放在 EXE 同级的 `data\` 下，EXE 目录不可写时自动回落到 `%APPDATA%\prompt-generator`；旧版数据首次启动时自动复制迁移并提示一次
+- **完整的文件属性**：右键 EXE →「属性 → 详细信息」显示版本号、版权、作者等版本资源（由 `version_info.txt` 生成）
 - **面向本地绘图工作流**：忠实翻译 / 反推成人向（NSFW）内容，不做审查与软化
 - **零第三方依赖**：系统自带 `csc.exe` 编译，单文件 `PromptGenerator.exe` 分发
 - **成本极低**：每次生成提示词花费约为 0.001~0.002 rmb。
@@ -23,7 +26,7 @@
 | 下载 | [Releases](https://github.com/petrel-cn/prompt-generator/releases/latest) 中的 `PromptGenerator.exe` |
 | 运行前提 | Windows 10 / 11（自带 .NET Framework 4.8 运行时） |
 | 安装 | 无需安装：双击即用，无需 .NET SDK、Node 或任何第三方组件 |
-| 首次使用 | 打开「配置」→ 填入 DeepSeek API Key → 回主窗口输入描述（或上传图片）→ 点「生成」或按 `Ctrl+Enter` |
+| 首次使用 | 打开「配置」→ 在 API 配置中填入 DeepSeek API Key（或新增一条自定义 OpenAI 兼容配置）→ 回主窗口输入描述（或上传图片）→ 点「生成」或按 `Ctrl+Enter` |
 
 ## 界面说明
 
@@ -32,8 +35,10 @@
 左侧为图片上传区（固定 250×200，窗口缩放不改变尺寸），右栏为上「用户输入」、下「英文提示词」，底部状态栏显示：
 
 ```
-密钥：DeepSeek ｜ 思考：关 ｜ 余额：￥110.00
+服务商：DeepSeek ｜ 模型：deepseek-flash ｜ 思考：关 ｜ 余额：￥110.00
 ```
+
+- 状态栏「服务商」显示当前生效的 API 配置名称；「模型」显示当前模型；「余额」只对内置 DeepSeek 显示，使用自定义 OpenAI 兼容配置时隐藏「余额」栏
 
 - 按钮：`配置 / 生成 / 复制 / 保存 / 查看 / 清除 / 关于`（`清除` 位于 `查看` 与 `关于` 之间）
 - 输入区头部：「用户输入」标签 + `额外指令` 复选框 + `Pony Mode` 复选框
@@ -55,20 +60,25 @@
 
 ### 配置对话框
 
+上方为「API 配置」清单：左侧列出所有配置（内置 `DeepSeek` 与用户新增的自定义项），带「新增 / 删除 / 设为当前」；右侧为选中项的字段。
+
 | 项 | 说明 |
 |----|------|
-| 密钥名称 | 状态栏显示名，默认 `DeepSeek` |
-| API Key | 密码框，可勾选「显示」查看 |
-| 模型 | 默认 `deepseek-flash`，可自行更换 |
-| 思考模式 | `关闭` / `低（low）` / `高（high）` / `最高（max）` |
+| 服务商 | 状态栏显示名；内置 DeepSeek 默认 `DeepSeek`，自定义项默认 `自定义 API` |
+| 类型 | 只读：`内置 DeepSeek（带余额查询与 thinking 参数）` 或 `OpenAI 兼容（自定义）` |
+| API 地址 | 内置 DeepSeek 默认 `https://api.deepseek.com`；自定义项默认 `https://api.openai.com/v1`；填到 `/v1` 即可，程序自动拼接 `/chat/completions`、`/models`；必须为 http/https |
+| 模型 | 默认 `deepseek-flash`（自定义项留空需填写）；可手填或点「刷新模型」从 `GET {API 地址}/models` 获取；刷新到的模型列表写入该配置并持久化到 `config.json`，重开对话框无需重新刷新；自定义服务商的模型列表按字母顺序排序（忽略大小写） |
+| 测试连接 | 内置 DeepSeek 调用余额接口并显示余额；自定义项发送一次最小对话请求验证连通性 |
+| API Key | 密码框，可勾选「显示」查看；自定义项允许留空（本地无鉴权服务） |
+| 思考模式 | `关闭` / `低（low）` / `高（high）` / `最高（max）`；内置 DeepSeek 关闭时发送 `thinking: {"type":"disabled"}`，开启时发送 `thinking: enabled` + `reasoning_effort`；自定义项关闭时不发思考相关字段，开启时只发送标准 `reasoning_effort` |
 | 字体大小 | `9 磅（默认）` / `10 磅` / `11 磅` / `12 磅` / `13 磅`，只作用于主窗口与查看窗口的「用户输入」「英文提示词」两个文本框 |
+| 缓存条数 | `1~100`，默认 `20`；改小后立即把最旧的缓存条目裁剪掉 |
 | 系统提示词 | 加载 `prompt.txt` 内容，可在此编辑 |
 | 用记事本打开 | 先落盘再调用记事本编辑，关闭记事本后自动重新读取 |
 | 恢复默认 | 文本框重置为内置默认提示词（需点「保存」才写入文件） |
-| 测试连接 | 用当前填写的 Key 调用余额接口，成功显示余额 |
 | 保存 / 取消 | 保存写回 `config.json` 与 `prompt.txt`；取消放弃修改 |
 
-思考模式说明：关闭时请求体为 `"thinking": {"type": "disabled"}`；开启时传 `"thinking": {"type": "enabled"}` 与 `"reasoning_effort": "low|high|max"`。思考模式下 DeepSeek 会忽略 `temperature` 等采样参数，且时延与费用更高。
+内置 DeepSeek 配置不可删除；自定义配置可增删并随时「设为当前」，切换后主窗口状态栏与下一次生成立即生效。
 
 - 推荐关闭思考模式，以获得最高响应速度、最低费用，以及降低 NSFW 内容被拒的概率。
 
@@ -83,9 +93,25 @@
 - 右侧「用户输入」框下方显示该记录的**原始图片路径**；未关联图片时显示「（该记录未关联图片）」
 - 左右分隔线可拖动（左栏不小于 140 px、右栏不小于 260 px）；上下分隔线同样可拖动；缩到最小尺寸时分栏会自动钳制到合法范围
 - 标题过长时列表下方出现横向滚动条；记录较多时出现纵向滚动条
-- 复制英文、修改标题、删除（同步删除对应缩略图）、关闭；双击列表项把用户输入与英文提示词一并加载回主窗口（不回填图片）
+- 复制英文、修改标题、删除（同步删除对应缩略图）、查看缓存、关闭；双击列表项把用户输入与英文提示词一并加载回主窗口（不回填图片）
 - **修改标题**：弹出与「保存提示词」样式一致的对话框并自动填入原标题，光标停在末尾；只能修改用户自己输入的那段文字，列表显示时自动附加的 `<Pony>` 前缀与保存时间不会被改写（标题也可改为空，显示为「无标题」）
 - 旧版本保存的记录没有用户输入，上栏会提示「（该记录保存于旧版本，未保存用户输入）」
+
+### 提示词缓存页
+
+点击「已保存的提示词」窗口下方、位于「关闭」左侧的「查看缓存」按钮，当前窗口切换为「提示词缓存」页（不弹新窗口）。
+
+- 每次生成成功后（无论是否保存）都会先把该条提示词写入缓存；生成失败不写入
+- 默认保留最新 20 条（配置对话框可改为 1~100 条）；最新的排在最上，超上限丢弃最旧的
+- 左侧列表只显示时间（`yyyy-MM-dd HH:mm:ss`）；结构与已保存页一致：左侧下方为缩略图区（按记录的图片路径实时读取，图片被移走则显示「（无缩略图）」），右侧为「用户输入」（含记录时的图片路径）与「英文提示词」
+- 支持按住 `Ctrl` 单个选择、`Shift` 序列选择；按钮依次为「复制英文 / 保存 / 删除 / 全部删除 / 返回」
+- 「复制英文」：把选中的单条缓存英文提示词复制到剪贴板（位于缓存页所有按钮最左侧）
+- 选中多条时「保存」按钮禁用，选中单条时可点「保存」
+- 「保存」：弹出与主界面保存一致的标题对话框，确认后把这条缓存以新的保存时间存入「已保存的提示词」正式列表（生成缩略图）；缓存条目保留不自动删除
+- 「删除」：删除当前选中的一条或多条缓存，删除前二次确认
+- 「全部删除」：删除全部缓存，删除前二次确认
+- 「返回」：切回「已保存的提示词」页
+- 双击缓存条目同样可回填主窗口（选中多条时不触发）
 
 ## 构建
 
@@ -95,39 +121,49 @@
 build.cmd
 ```
 
-产物：`bin\PromptGenerator.exe`（图标由 `icon\prompt-generator.ico` 经 `/win32icon` 嵌入，资源管理器 / 任务栏 / 标题栏均取该图标）
+产物：`bin\PromptGenerator.exe`（图标由 `icon\prompt-generator.ico` 经 `/win32icon` 嵌入；版本资源由 `version_info.txt` 经 `tools\GenerateVersionInfo.ps1` 生成 AssemblyInfo 属性后由 csc 内嵌，资源管理器 / 任务栏 / 标题栏均取该图标）
 
 ## 数据目录
 
+数据目录优先使用 **EXE 同级的 `data\`**（便携模式）；若该目录不可写（如程序放在 `C:\Program Files` 下、只读盘、受控文件夹等），自动回落到 `%APPDATA%\prompt-generator`，程序照常运行且不弹提示（可在「关于」中查看当前数据目录）。
+
 ```
-%APPDATA%\prompt-generator\
-├── config.json     配置（API Key 为 DPAPI 密文，含主窗口与查看窗口几何、文本区字号）
+<EXE 同级>\data\            （或 %APPDATA%\prompt-generator\）
+├── config.json     配置（API 配置清单、当前生效配置 id、每条配置的模型列表、API Key 为 DPAPI 密文、字号、缓存条数、窗口几何）
 ├── prompt.txt      系统提示词（UTF-8 纯文本，可用记事本直接编辑）
 ├── saved.json      已保存的提示词（标题 / 用户输入 / 英文提示词 / 时间 / 图片路径 / 缩略图名 / 是否 Pony）
+├── cache.json      提示词缓存（时间 / 用户输入 / 英文提示词 / 图片路径 / 是否 Pony，最新的在最前）
 └── thumbs\         缩略图（每条带图记录一个 PNG，保存带图记录时才创建）
 ```
 
 - 首次运行自动创建目录，并写入默认 `prompt.txt`（综合版英文）
+- **旧版迁移**：若 EXE 同级 `data\` 可写且尚无 `config.json`，而 `%APPDATA%\prompt-generator` 有数据，启动时会把旧数据（`config.json` / `prompt.txt` / `saved.json` / `cache.json` / `thumbs\`）**复制**到 `data\`（旧目录原件保留，确认无误后可手动删除），并弹出一次提示；迁移失败则回落到旧目录继续使用
+- **2.2.0 升级**：旧版单一配置（顶层 `keyName` / `apiKeyProtected` / `model` / `thinking`）自动迁移为一条内置 DeepSeek 配置；`schemaVersion` 升至 3，但 `prompt.txt` 的重置策略只针对 2.0 之前版本，2.2.0 升级不会重置用户的提示词；旧 `config.json` 自动补齐 `apiConfigs` / `activeId` / `cacheLimit`
 - `prompt.txt` 每次生成前重新读取，改完即生效，无需重启；读写时统一归一化为 CRLF 换行（确定性归一化，不影响请求前缀的字节稳定性）
-- **2.0 升级策略**：内置默认提示词已换为综合版英文，从旧版本升级时 `prompt.txt` 会直接重置为新默认，**不保留旧的自定义内容**（如需保留请提前备份）；旧 `config.json` 会自动补齐 `schemaVersion` 与 `viewWindow`
-- 缩略图尺寸上限 250×200（等比缩放）；删除记录时同步删除对应缩略图，残留的孤儿文件无害
-- API Key 使用 Windows DPAPI（作用域 CurrentUser）加密后以 Base64 存入 `config.json`，不落明文
+- 缩略图尺寸上限 250×200（等比缩放）；已保存记录删除时同步删除对应缩略图，缓存页缩略图不落盘（按原始图片路径实时生成），缓存删除不删原图
+- 每条 API 配置的 API Key 使用 Windows DPAPI（作用域 CurrentUser）加密后以 Base64 存入 `config.json`，不落明文；不同配置的 Key 互相独立
 - 更换 Windows 用户或机器后无法解密，程序会提示重新输入
-- 程序目录内不写任何用户状态，卸载时删掉上述文件夹即可
+- 程序目录内不写任何用户状态，卸载时删掉数据目录即可
 
 ## 接口
 
-| 用途 | 方法与地址 |
-|------|-----------|
-| 生成 | `POST https://api.deepseek.com/chat/completions` |
-| 余额 | `GET https://api.deepseek.com/user/balance` |
+对话补全与模型列表使用 OpenAI 兼容格式；地址由当前生效的 API 配置的「API 地址」加上固定路径拼接得到（已填完整路径时原样使用）：
 
-- 认证：`Authorization: Bearer <API Key>`
+| 用途 | 方法和地址 | 适用配置 |
+|------|------------|----------|
+| 生成 | `POST {API 地址}/chat/completions` | 全部 |
+| 模型列表 | `GET {API 地址}/models` | 全部（配置对话框「刷新模型」） |
+| 余额 | `GET {API 地址}/user/balance` | 仅内置 DeepSeek |
+| 测试连接 | 内置 DeepSeek 走余额接口；自定义项 `POST {API 地址}/chat/completions` 发送最小对话请求 | 全部（配置对话框） |
+
+- 内置 DeepSeek 默认 API 地址：`https://api.deepseek.com`；自定义配置默认：`https://api.openai.com/v1`
+- 认证：`Authorization: Bearer <API Key>`；自定义配置 Key 为空时不发送该头（便于本地无鉴权服务）
 - 请求体显式 `"stream": false`
 - **无图片时**：`user` 的 `content` 为字符串（与 1.x 逐字节一致）；**有图片时**：`content` 变为内容块数组 —— 用户文本非空时第一块为 `{"type":"text"}`，`image_url` 块固定放最后，图片以 base64 data URL 内联（BMP 已本地转码为 PNG）
-- 图片只能放在 `user` 消息；不传 `detail`，不做本地缩放（服务端自动缩放到约 1300×1300、每图不超过 1024 token）
+- 图片只能放在 `user` 消息；不传 `detail`，不做本地缩放
 - 系统提示词固定为 `messages[0]`，逐字节不变（不注入时间戳/随机 ID），system 与 user 之间不插入额外消息，以保持前缀缓存友好
-- 超时 30 秒；仅对 429 / 5xx / 网络异常重试（最多 2 次，指数退避），400 / 401 / 402 / 422 不重试
+- 思考参数：内置 DeepSeek 关闭时发 `"thinking": {"type": "disabled"}`，开启时发 `"thinking": {"type": "enabled"}` 与 `"reasoning_effort": "low|high|max"`；自定义 OpenAI 兼容配置关闭时不发任何思考相关字段，开启时只发标准 `"reasoning_effort": "low|high|max"`（不发 `thinking`，避免部分网关对未知字段返回 400）
+- 超时 30 秒；仅对 429 / 5xx / 连接类网络异常重试（最多 2 次，指数退避），400 / 401 / 402 / 422 / 超时 / 证书失败不重试
 
 ### 错误提示
 
@@ -146,18 +182,22 @@ build.cmd
 | 文件 | 职责 |
 |------|------|
 | `Program.cs` | 入口；TLS 1.2 初始化；单实例互斥；全局异常兜底 |
-| `MainForm.cs` | 主窗口；图片上传区与文本区布局；七个按钮编排；标签增删；状态栏；窗口几何持久化 |
-| `ConfigForm.cs` | 配置对话框（密钥 / 模型 / 思考模式 / 字体大小 / 系统提示词） |
-| `ViewForm.cs` | 查看对话框；缩略图与原始路径；修改标题；几何与分栏持久化 |
+| `MainForm.cs` | 主窗口；图片上传区与文本区布局；七个按钮编排；标签增删；状态栏；生成成功后写入缓存；窗口几何持久化；启动迁移提示 |
+| `ConfigForm.cs` | 配置对话框（API 配置清单的增删与该配置项 / 刷新模型 / 测试连接 / 字体大小 / 缓存条数 / 系统提示词） |
+| `ViewForm.cs` | 查看窗口：「已保存的提示词」与「提示词缓存」两个页面；缩略图与原始路径；修改标题；多选删除；缓存保存到正式列表 |
 | `SaveDialog.cs` | 标题输入对话框（保存提示词与修改标题共用，可预填标题） |
-| `DeepSeekClient.cs` | HTTP 调用层：文本/图片生成、余额、错误归一化、有限重试 |
-| `ImageUtil.cs` | 图片读取、格式判定、BMP 转 PNG、大小校验、缩略图生成与删除 |
-| `Storage.cs` | `config.json` / `prompt.txt` / `saved.json` 读写，DPAPI 加解密，`thumbs\` 管理，2.0 升级重置 |
+| `ApiClient.cs` | HTTP 调用层：文本/图片生成、余额（仅 DeepSeek）、模型列表、连通性测试、错误归一化、有限重试 |
+| `Providers.cs` | 服务商类型常量与地址拼装规则（chat / models / balance 路径、地址校验、归一化） |
+| `AppIcon.cs` | 从 EXE 关联图标为窗口设置图标（修复窗口左上角与任务栏使用默认图标的问题） |
+| `ImageUtil.cs` | 图片读取、格式判定、BMP 转 PNG、大小校验、缩略图生成与删除、缓存页缩略图预览 |
+| `Storage.cs` | 数据目录解析（便携 / 回落）与旧数据迁移、`config.json` / `prompt.txt` / `saved.json` / `cache.json` 读写、DPAPI 加解密、`thumbs\` 管理、旧配置迁移 |
 | `JsonUtil.cs` | `JavaScriptSerializer` 薄封装 |
-| `Defaults.cs` | 默认提示词、默认模型名、版本号与版权常量、标签常量与增删规则、显示映射 |
-| `build.cmd` | 编译脚本（嵌入 `icon\prompt-generator.ico`） |
+| `Defaults.cs` | 默认提示词、默认模型名、版本号与版权常量、缓存条数常量与归一化、标签常量与增删规则、显示映射 |
+| `build.cmd` | 编译脚本（生成版本信息属性并嵌入图标） |
+| `version_info.txt` | 版本资源字段定义（构建时由脚本转换为 AssemblyInfo 属性，csc 由此内嵌版本信息） |
+| `tools\GenerateVersionInfo.ps1` | 解析 `version_info.txt` 生成 `obj\AssemblyInfo.g.cs` |
 | `icon\` | 程序图标源文件（`prompt-generator.ico`） |
-| `image\` | 界面截图（`main-01` 文生图、`main-02` 图片反推、`main-03` 图片反推配合额外指令、`main-04` Pony Mode、`save-01` 查看已保存的提示词） |
+| `image\` | 界面截图（沿用 2.1.0 的截图：`main-01` 文生图、`main-02` 图片反推、`main-03` 图片反推配合额外指令、`main-04` Pony Mode、`save-01` 查看已保存的提示词） |
 | `tests\` | 离线回归测试（`run.cmd` + `TestMain.cs`） |
 | `LICENSE` | MIT 许可证（英文原文） |
 | `CHANGELOG.md` | 更新日志 |
@@ -174,7 +214,7 @@ build.cmd
 ## 测试与更新日志
 
 ```cmd
-tests\run.cmd      :: 离线回归测试（203 项断言，不联网、不写 %APPDATA%）
+tests\run.cmd      :: 离线回归测试（254 项断言，不联网、不写用户数据目录）
 ```
 
 详见 `tests\README.md`（含覆盖范围与复用写法）与 `CHANGELOG.md`。

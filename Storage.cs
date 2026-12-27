@@ -71,56 +71,206 @@ namespace PromptGenerator
         }
     }
 
-    /// <summary>应用配置（config.json）。</summary>
-    public class AppConfig
+    /// <summary>单个 API 配置（内置 DeepSeek 或用户自定义的 OpenAI 兼容接口）。</summary>
+    public class ApiConfig
     {
-        /// <summary>
-        /// 配置结构版本。构造函数默认 0（不是 Defaults.SchemaVersion）是刻意的：
-        /// JavaScriptSerializer 只对 JSON 中出现的键赋值，因此旧 config.json 缺该键时
-        /// 保留 0，才能被识别为「需要升级」；全新安装同样从 0 起步，加载时统一升级到 2。
-        /// </summary>
-        public int schemaVersion { get; set; }
-
-        public string keyName { get; set; }
-        public string apiKeyProtected { get; set; }
+        public string id { get; set; }
+        public string name { get; set; }
+        /// <summary>deepseek（内置）或 openai（OpenAI 兼容）。</summary>
+        public string type { get; set; }
+        public string baseUrl { get; set; }
         public string model { get; set; }
+        /// <summary>「刷新模型」获取到的模型列表（2.2.0 起持久化，重开配置时直接回填下拉框）。</summary>
+        public List<string> models { get; set; }
         public string thinking { get; set; }
-        /// <summary>文本区字号（磅，2.1.0 新增）：只作用于主窗口与查看窗口的「用户输入」「英文提示词」。</summary>
-        public int fontSize { get; set; }
-        public WindowConfig window { get; set; }
-        /// <summary>查看窗口几何与分栏（2.0 新增，旧配置缺失时自动填默认）。</summary>
-        public ViewConfig viewWindow { get; set; }
+        public string apiKeyProtected { get; set; }
 
-        /// <summary>运行期使用的明文 Key，不落盘。</summary>
+        /// <summary>运行期明文 Key，不落盘。</summary>
         [ScriptIgnore]
         public string apiKeyPlain { get; set; }
 
-        public AppConfig()
+        /// <summary>是否为内置 DeepSeek 类型（仅用于界面与功能判断）。</summary>
+        [ScriptIgnore]
+        public bool IsDeepSeek
         {
-            schemaVersion = 0;
-            keyName = Defaults.KeyName;
-            apiKeyProtected = string.Empty;
-            model = Defaults.Model;
+            get { return Providers.IsDeepSeek(type); }
+        }
+
+        public ApiConfig()
+        {
+            id = string.Empty;
+            name = string.Empty;
+            type = Providers.TypeOpenAI;
+            baseUrl = string.Empty;
+            model = string.Empty;
+            models = new List<string>();
             thinking = Defaults.ThinkingDefault;
-            fontSize = Defaults.FontSizeBase;
-            window = new WindowConfig();
-            viewWindow = new ViewConfig();
+            apiKeyProtected = string.Empty;
             apiKeyPlain = string.Empty;
         }
 
         /// <summary>补齐缺失/非法字段。</summary>
         public void Normalize()
         {
-            if (string.IsNullOrEmpty(keyName))
+            type = Providers.NormalizeType(type);
+            if (string.IsNullOrEmpty(name) || name.Trim().Length == 0)
             {
-                keyName = Defaults.KeyName;
+                name = Providers.DefaultName(type);
             }
-            if (string.IsNullOrEmpty(model))
+            else
             {
-                model = Defaults.Model;
+                name = name.Trim();
             }
+            string normalizedBase = Providers.NormalizeBaseUrl(baseUrl);
+            if (normalizedBase.Length == 0 || !Providers.IsValidBaseUrl(normalizedBase))
+            {
+                normalizedBase = Providers.DefaultBaseUrl(type);
+            }
+            baseUrl = normalizedBase;
+            if (string.IsNullOrEmpty(model) || model.Trim().Length == 0)
+            {
+                model = Providers.DefaultModel(type);
+            }
+            else
+            {
+                model = model.Trim();
+            }
+            models = NormalizeModelList(models);
             thinking = Defaults.NormalizeThinking(thinking);
+            if (apiKeyProtected == null)
+            {
+                apiKeyProtected = string.Empty;
+            }
+            if (apiKeyPlain == null)
+            {
+                apiKeyPlain = string.Empty;
+            }
+        }
+
+        /// <summary>深拷贝（含明文 Key，供配置对话框编辑与回滚）。</summary>
+        public ApiConfig Clone()
+        {
+            ApiConfig copy = new ApiConfig();
+            copy.id = id;
+            copy.name = name;
+            copy.type = type;
+            copy.baseUrl = baseUrl;
+            copy.model = model;
+            copy.models = new List<string>();
+            if (models != null)
+            {
+                for (int i = 0; i < models.Count; i++)
+                {
+                    copy.models.Add(models[i]);
+                }
+            }
+            copy.thinking = thinking;
+            copy.apiKeyProtected = apiKeyProtected;
+            copy.apiKeyPlain = apiKeyPlain;
+            return copy;
+        }
+
+        /// <summary>清洗模型列表：去掉 null/空串并去重（保持原顺序）。</summary>
+        public static List<string> NormalizeModelList(List<string> source)
+        {
+            List<string> result = new List<string>();
+            if (source == null)
+            {
+                return result;
+            }
+            for (int i = 0; i < source.Count; i++)
+            {
+                string item = source[i] == null ? string.Empty : source[i].Trim();
+                if (item.Length > 0 && !result.Contains(item))
+                {
+                    result.Add(item);
+                }
+            }
+            return result;
+        }
+    }
+
+    /// <summary>应用配置（config.json）。</summary>
+    public class AppConfig
+    {
+        /// <summary>
+        /// 配置结构版本。构造函数默认 0（不是 Defaults.SchemaVersion）是刻意的：
+        /// JavaScriptSerializer 只对 JSON 中出现的键赋值，因此旧 config.json 缺该键时
+        /// 保留 0，才能被识别为「需要升级」；全新安装同样从 0 起步，加载时统一升级到当前版本。
+        /// </summary>
+        public int schemaVersion { get; set; }
+
+        /// <summary>API 配置清单（2.2.0 起支持多个服务商；旧版单配置在加载时自动迁移）。</summary>
+        public List<ApiConfig> apiConfigs { get; set; }
+
+        /// <summary>当前生效的配置 id。</summary>
+        public string activeId { get; set; }
+
+        /// <summary>文本区字号（磅，2.1.0 新增）：只作用于主窗口与查看窗口的「用户输入」「英文提示词」。</summary>
+        public int fontSize { get; set; }
+
+        /// <summary>提示词缓存条数（2.2.0 新增，默认 20，最大 100）。</summary>
+        public int cacheLimit { get; set; }
+
+        public WindowConfig window { get; set; }
+        /// <summary>查看窗口几何与分栏（2.0 新增，旧配置缺失时自动填默认）。</summary>
+        public ViewConfig viewWindow { get; set; }
+
+        public AppConfig()
+        {
+            schemaVersion = 0;
+            apiConfigs = new List<ApiConfig>();
+            activeId = string.Empty;
+            fontSize = Defaults.FontSizeBase;
+            cacheLimit = Defaults.CacheLimitDefault;
+            window = new WindowConfig();
+            viewWindow = new ViewConfig();
+        }
+
+        /// <summary>补齐缺失/非法字段。</summary>
+        public void Normalize()
+        {
+            if (apiConfigs == null)
+            {
+                apiConfigs = new List<ApiConfig>();
+            }
+            List<ApiConfig> cleaned = new List<ApiConfig>();
+            List<string> usedIds = new List<string>();
+            for (int i = 0; i < apiConfigs.Count; i++)
+            {
+                ApiConfig entry = apiConfigs[i];
+                if (entry == null)
+                {
+                    continue;
+                }
+                entry.Normalize();
+                if (string.IsNullOrEmpty(entry.id) || usedIds.Contains(entry.id))
+                {
+                    entry.id = NewApiId(usedIds);
+                }
+                usedIds.Add(entry.id);
+                cleaned.Add(entry);
+            }
+            apiConfigs = cleaned;
+            if (apiConfigs.Count == 0)
+            {
+                ApiConfig builtIn = new ApiConfig();
+                builtIn.id = Providers.DeepSeekId;
+                builtIn.type = Providers.TypeDeepSeek;
+                builtIn.name = Providers.DeepSeekDefaultName;
+                builtIn.baseUrl = Providers.DeepSeekBaseUrl;
+                builtIn.model = Providers.DeepSeekDefaultModel;
+                builtIn.models = new List<string>();
+                builtIn.thinking = Defaults.ThinkingDefault;
+                apiConfigs.Add(builtIn);
+            }
+            if (string.IsNullOrEmpty(activeId) || FindApi(activeId) == null)
+            {
+                activeId = apiConfigs[0].id;
+            }
+
             fontSize = Defaults.NormalizeFontSize(fontSize);
+            cacheLimit = Defaults.NormalizeCacheLimit(cacheLimit);
             if (window == null)
             {
                 window = new WindowConfig();
@@ -153,14 +303,75 @@ namespace PromptGenerator
             {
                 viewWindow.sourceHeight = Defaults.ViewSourceHeight;
             }
-            if (apiKeyProtected == null)
+        }
+
+        /// <summary>按 id 查找 API 配置，找不到返回 null。</summary>
+        public ApiConfig FindApi(string id)
+        {
+            if (apiConfigs == null || string.IsNullOrEmpty(id))
             {
-                apiKeyProtected = string.Empty;
+                return null;
             }
-            if (apiKeyPlain == null)
+            for (int i = 0; i < apiConfigs.Count; i++)
             {
-                apiKeyPlain = string.Empty;
+                if (apiConfigs[i] != null && apiConfigs[i].id == id)
+                {
+                    return apiConfigs[i];
+                }
             }
+            return null;
+        }
+
+        /// <summary>取当前生效的 API 配置（配置未就绪时回落到第一条）。</summary>
+        public ApiConfig GetActiveApi()
+        {
+            ApiConfig active = FindApi(activeId);
+            if (active == null && apiConfigs != null && apiConfigs.Count > 0)
+            {
+                active = apiConfigs[0];
+            }
+            return active;
+        }
+
+        /// <summary>生成一个未占用的自定义配置 id。</summary>
+        public static string NewApiId(List<string> usedIds)
+        {
+            string candidate = "api-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            if (usedIds != null)
+            {
+                while (usedIds.Contains(candidate))
+                {
+                    candidate = "api-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                }
+            }
+            return candidate;
+        }
+    }
+
+    /// <summary>提示词缓存记录（2.2.0 新增，最新的排在最前）。</summary>
+    public class CacheEntry
+    {
+        /// <summary>生成时间（yyyy-MM-dd HH:mm:ss，同时作为列表显示文本）。</summary>
+        public string time { get; set; }
+        public string source { get; set; }
+        public string content { get; set; }
+        public string imagePath { get; set; }
+        public bool isPony { get; set; }
+
+        public CacheEntry()
+        {
+            time = string.Empty;
+            source = string.Empty;
+            content = string.Empty;
+            imagePath = string.Empty;
+            isPony = false;
+        }
+
+        /// <summary>列表显示文本：只显示时间，空时间用占位文字。</summary>
+        [ScriptIgnore]
+        public string Display
+        {
+            get { return string.IsNullOrEmpty(time) ? "（无时间）" : time; }
         }
     }
 
@@ -230,11 +441,230 @@ namespace PromptGenerator
         private static bool _decryptFailed;
         private static bool _configLoadFailed;
         private static string _decryptMessage;
+        private static string _dataDir;
+        private static bool _isPortableDataDir;
+        private static bool _justMigrated;
+        private static string _migratedFromDir;
 
-        /// <summary>应用数据目录。</summary>
+        /// <summary>
+        /// 应用数据目录：优先使用 EXE 同级的 data\（便携模式），
+        /// 该目录不可写时回落到 %APPDATA%\prompt-generator（与旧版行为一致）。
+        /// </summary>
         public static string AppDir
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Defaults.AppFolderName); }
+            get
+            {
+                if (_dataDir == null)
+                {
+                    string exeDir = GetExeBaseDir();
+                    string roaming = GetRoamingDataDir();
+                    bool migrated;
+                    string migratedFrom;
+                    string resolved = ResolveDataDir(exeDir, roaming, out migrated, out migratedFrom);
+                    _dataDir = resolved;
+                    _isPortableDataDir = string.Equals(resolved,
+                        GetPortableDataDir(exeDir), StringComparison.OrdinalIgnoreCase);
+                    _justMigrated = migrated;
+                    _migratedFromDir = migrated ? migratedFrom : string.Empty;
+                }
+                return _dataDir;
+            }
+        }
+
+        /// <summary>当前是否使用 EXE 同级的便携数据目录。</summary>
+        public static bool IsPortableDataDir
+        {
+            get { string unused = AppDir; return _isPortableDataDir; }
+        }
+
+        /// <summary>本次启动是否刚从 %APPDATA% 迁移过数据。</summary>
+        public static bool JustMigrated
+        {
+            get { string unused = AppDir; return _justMigrated; }
+        }
+
+        /// <summary>迁移前的旧数据目录（未迁移时为空串）。</summary>
+        public static string MigratedFromDir
+        {
+            get { string unused = AppDir; return _migratedFromDir; }
+        }
+
+        /// <summary>程序所在目录（以 \ 结尾）。</summary>
+        public static string GetExeBaseDir()
+        {
+            try
+            {
+                return AppDomain.CurrentDomain.BaseDirectory;
+            }
+            catch (Exception)
+            {
+                return ".";
+            }
+        }
+
+        /// <summary>便携数据目录：EXE 同级的 data\。</summary>
+        public static string GetPortableDataDir(string exeBaseDir)
+        {
+            return Path.Combine(exeBaseDir == null ? string.Empty : exeBaseDir, Defaults.DataDirName);
+        }
+
+        /// <summary>旧版数据目录：%APPDATA%\prompt-generator。</summary>
+        public static string GetRoamingDataDir()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), Defaults.AppFolderName);
+        }
+
+        /// <summary>
+        /// 目录是否真实可写：尝试创建目录并写入探针文件，再确认文件确实落在该目录中。
+        /// 确认落盘这一步用于排除 UAC 虚拟化（写入被重定向到 VirtualStore 的假成功）。
+        /// 任何异常（无权限、只读盘、网络共享、受控文件夹等）均返回 false。
+        /// </summary>
+        public static bool IsDirectoryWritable(string dir)
+        {
+            if (string.IsNullOrEmpty(dir))
+            {
+                return false;
+            }
+            string probe = null;
+            try
+            {
+                Directory.CreateDirectory(dir);
+                probe = Path.Combine(dir, ".write-test-" + Guid.NewGuid().ToString("N"));
+                using (FileStream stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    stream.WriteByte(1);
+                }
+                bool visible = File.Exists(probe);
+                return visible;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+            finally
+            {
+                if (probe != null)
+                {
+                    try
+                    {
+                        if (File.Exists(probe))
+                        {
+                            File.Delete(probe);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // 探针删除失败不影响判定
+                    }
+                }
+            }
+        }
+
+        /// <summary>是否应执行旧数据迁移：选了便携目录、便携目录尚无配置、旧目录有配置。</summary>
+        public static bool ShouldMigrate(bool portableChosen, bool portableConfigExists, bool roamingConfigExists)
+        {
+            return portableChosen && !portableConfigExists && roamingConfigExists;
+        }
+
+        /// <summary>
+        /// 内置 DeepSeek 条目的名称是否需要矫正为默认名：
+        /// 为空，或旧版迁移遗留的与模型同名（如 deepseek-flash）、或等于默认模型名时均视为旧值。
+        /// </summary>
+        public static bool IsStaleBuiltInName(string name, string model)
+        {
+            string n = name == null ? string.Empty : name.Trim();
+            string m = model == null ? string.Empty : model.Trim();
+            if (n.Length == 0)
+            {
+                return true;
+            }
+            if (m.Length > 0 && string.Equals(n, m, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            return string.Equals(n, Providers.DeepSeekDefaultModel, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 解析本次使用的数据目录。便携目录可写时使用便携目录；
+        /// 若旧目录有数据则先复制到便携目录；迁移失败时回落到旧目录，避免看起来像丢了配置。
+        /// </summary>
+        public static string ResolveDataDir(string exeBaseDir, string roamingDir, out bool migrated, out string migratedFrom)
+        {
+            migrated = false;
+            migratedFrom = string.Empty;
+            string portable = GetPortableDataDir(exeBaseDir);
+            if (!IsDirectoryWritable(portable))
+            {
+                return roamingDir;
+            }
+            bool portableConfig = File.Exists(Path.Combine(portable, "config.json"));
+            bool roamingConfig = File.Exists(Path.Combine(roamingDir, "config.json"));
+            if (ShouldMigrate(true, portableConfig, roamingConfig))
+            {
+                if (TryMigrateData(roamingDir, portable))
+                {
+                    migrated = true;
+                    migratedFrom = roamingDir;
+                    return portable;
+                }
+                return roamingDir;
+            }
+            return portable;
+        }
+
+        /// <summary>
+        /// 把旧目录的数据复制到新目录（不删除旧数据）。config.json 最后复制，
+        /// 作为「迁移完成」的标记；中途失败时下次启动会自然重试。
+        /// </summary>
+        public static bool TryMigrateData(string sourceDir, string targetDir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(sourceDir) || string.IsNullOrEmpty(targetDir))
+                {
+                    return false;
+                }
+                if (!Directory.Exists(sourceDir))
+                {
+                    return false;
+                }
+                Directory.CreateDirectory(targetDir);
+
+                string[] files = new string[] { "prompt.txt", "saved.json", "cache.json" };
+                for (int i = 0; i < files.Length; i++)
+                {
+                    string src = Path.Combine(sourceDir, files[i]);
+                    if (File.Exists(src))
+                    {
+                        File.Copy(src, Path.Combine(targetDir, files[i]), true);
+                    }
+                }
+
+                string srcThumbs = Path.Combine(sourceDir, "thumbs");
+                if (Directory.Exists(srcThumbs))
+                {
+                    string dstThumbs = Path.Combine(targetDir, "thumbs");
+                    Directory.CreateDirectory(dstThumbs);
+                    string[] thumbs = Directory.GetFiles(srcThumbs);
+                    for (int i = 0; i < thumbs.Length; i++)
+                    {
+                        File.Copy(thumbs[i], Path.Combine(dstThumbs, Path.GetFileName(thumbs[i])), true);
+                    }
+                }
+
+                // config.json 最后复制：复制成功即代表本轮迁移完成
+                string srcConfig = Path.Combine(sourceDir, "config.json");
+                if (File.Exists(srcConfig))
+                {
+                    File.Copy(srcConfig, Path.Combine(targetDir, "config.json"), true);
+                }
+                return true;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         public static string ConfigPath
@@ -252,6 +682,12 @@ namespace PromptGenerator
             get { return Path.Combine(AppDir, "saved.json"); }
         }
 
+        /// <summary>提示词缓存文件路径。</summary>
+        public static string CachePath
+        {
+            get { return Path.Combine(AppDir, "cache.json"); }
+        }
+
         /// <summary>缩略图目录（保存带图记录时才创建）。</summary>
         public static string ThumbsDir
         {
@@ -260,7 +696,8 @@ namespace PromptGenerator
 
         /// <summary>
         /// 判断是否需要写入内置默认提示词：文件不存在（全新安装）或配置来自 2.0 之前的版本（升级重置）。
-        /// 单独抽成纯函数，便于离线回归测试守住「只在升级时重置一次」这条关键约束。
+        /// 2.2.0 起 schemaVersion 已升至 3，但重置策略仍只针对 2.0 之前，
+        /// 因此以 PromptResetSchemaVersion 为界，避免 2.2.0 升级时误重置用户的 prompt.txt。
         /// </summary>
         public static bool ShouldResetPrompt(bool promptFileExists, int schemaVersion)
         {
@@ -268,7 +705,7 @@ namespace PromptGenerator
             {
                 return true;
             }
-            return schemaVersion < Defaults.SchemaVersion;
+            return schemaVersion < Defaults.PromptResetSchemaVersion;
         }
 
         /// <summary>解密 API Key 是否失败（换用户/换机器）。</summary>
@@ -324,6 +761,7 @@ namespace PromptGenerator
                         {
                             cfg = loaded;
                         }
+                        MigrateLegacySingleConfig(cfg, json);
                     }
                     catch (Exception ex)
                     {
@@ -335,30 +773,52 @@ namespace PromptGenerator
                 }
                 cfg.Normalize();
 
+                // 矫正内置 DeepSeek 的服务商名（旧版迁移可能把模型名带进名称字段）
+                bool repairedName = false;
+                for (int i = 0; i < cfg.apiConfigs.Count; i++)
+                {
+                    ApiConfig entry = cfg.apiConfigs[i];
+                    if (entry != null && entry.id == Providers.DeepSeekId && Providers.IsDeepSeek(entry.type)
+                        && IsStaleBuiltInName(entry.name, entry.model))
+                    {
+                        entry.name = Providers.DeepSeekDefaultName;
+                        repairedName = true;
+                    }
+                }
+
                 _configLoadFailed = configLoadFailed;
                 _decryptFailed = false;
-                cfg.apiKeyPlain = string.Empty;
-                if (!string.IsNullOrEmpty(cfg.apiKeyProtected))
+                for (int i = 0; i < cfg.apiConfigs.Count; i++)
                 {
+                    ApiConfig entry = cfg.apiConfigs[i];
+                    entry.apiKeyPlain = string.Empty;
+                    if (string.IsNullOrEmpty(entry.apiKeyProtected))
+                    {
+                        continue;
+                    }
                     string plain;
                     string error;
-                    if (TryUnprotect(cfg.apiKeyProtected, out plain, out error))
+                    if (TryUnprotect(entry.apiKeyProtected, out plain, out error))
                     {
-                        cfg.apiKeyPlain = plain;
+                        entry.apiKeyPlain = plain;
                     }
                     else
                     {
-                        _decryptFailed = true;
-                        _decryptMessage = error;
+                        // 任一条目解密失败均提示重新输入，并保留首条失败原因
+                        if (!_decryptFailed)
+                        {
+                            _decryptFailed = true;
+                            _decryptMessage = "「" + entry.name + "」" + error;
+                        }
                     }
                 }
 
                 _config = cfg;
 
-                bool needSaveConfig = !File.Exists(ConfigPath);
+                bool needSaveConfig = !File.Exists(ConfigPath) || repairedName;
 
                 // 2.0 升级策略：内置默认提示词换为综合版英文，升级时直接重置 prompt.txt，
-                // 不保留旧的自定义内容（见技术方案 7.3）
+                // 不保留旧的自定义内容（见技术方案 7.3）；仅对 2.0 之前版本的配置生效
                 if (ShouldResetPrompt(File.Exists(PromptPath), cfg.schemaVersion))
                 {
                     WritePrompt(Defaults.DefaultSystemPrompt);
@@ -374,11 +834,60 @@ namespace PromptGenerator
                 {
                     SaveSaved(new List<SavedEntry>());
                 }
+                if (!File.Exists(CachePath))
+                {
+                    SaveCache(new List<CacheEntry>());
+                }
                 if (needSaveConfig)
                 {
                     SaveConfig();
                 }
             }
+        }
+
+        /// <summary>
+        /// 2.2.0 之前是单一配置（顶层 keyName / apiKeyProtected / model / thinking），
+        /// 加载时将其迁移为一条内置 DeepSeek 配置。新格式（含 apiConfigs 键）不受影响。
+        /// </summary>
+        private static void MigrateLegacySingleConfig(AppConfig cfg, string json)
+        {
+            if (cfg == null || string.IsNullOrEmpty(json))
+            {
+                return;
+            }
+            if (cfg.apiConfigs != null && cfg.apiConfigs.Count > 0)
+            {
+                return;
+            }
+            Dictionary<string, object> raw;
+            if (!JsonUtil.TryDeserializeObject(json, out raw))
+            {
+                return;
+            }
+            if (raw.ContainsKey("apiConfigs"))
+            {
+                return;
+            }
+            if (!raw.ContainsKey("apiKeyProtected") && !raw.ContainsKey("keyName")
+                && !raw.ContainsKey("model") && !raw.ContainsKey("thinking"))
+            {
+                return;
+            }
+
+            ApiConfig entry = new ApiConfig();
+            entry.id = Providers.DeepSeekId;
+            entry.type = Providers.TypeDeepSeek;
+            string name = JsonUtil.GetString(raw, "keyName").Trim();
+            entry.name = name.Length == 0 ? Providers.DeepSeekDefaultName : name;
+            entry.baseUrl = Providers.DeepSeekBaseUrl;
+            string model = JsonUtil.GetString(raw, "model").Trim();
+            entry.model = model.Length == 0 ? Providers.DeepSeekDefaultModel : model;
+            entry.thinking = Defaults.NormalizeThinking(JsonUtil.GetString(raw, "thinking"));
+            entry.apiKeyProtected = JsonUtil.GetString(raw, "apiKeyProtected");
+
+            cfg.apiConfigs = new List<ApiConfig>();
+            cfg.apiConfigs.Add(entry);
+            cfg.activeId = entry.id;
         }
 
         /// <summary>把当前配置写回 config.json。</summary>
@@ -396,25 +905,76 @@ namespace PromptGenerator
             }
         }
 
-        /// <summary>更新内存中的 API Key（明文 + 密文），并落盘。</summary>
-        public static void SetApiKey(string plainKey)
+        /// <summary>取当前生效的 API 配置。</summary>
+        public static ApiConfig GetActiveConfig()
+        {
+            return Config.GetActiveApi();
+        }
+
+        /// <summary>
+        /// 把刷新到的模型列表写回指定配置并立即落盘（配置对话框中刷新成功后调用）。
+        /// 配置尚不存在（新增但未保存）或写盘失败时返回 false；写盘失败会回滚内存。
+        /// </summary>
+        public static bool UpdateApiModels(string id, List<string> models)
         {
             lock (SyncRoot)
             {
-                if (_config == null)
+                if (string.IsNullOrEmpty(id))
                 {
-                    Load();
+                    return false;
                 }
-                _config.apiKeyPlain = plainKey == null ? string.Empty : plainKey.Trim();
-                if (_config.apiKeyPlain.Length == 0)
+                AppConfig cfg = Config;
+                ApiConfig entry = cfg.FindApi(id);
+                if (entry == null)
                 {
-                    _config.apiKeyProtected = string.Empty;
+                    return false;
                 }
-                else
+                List<string> oldModels = entry.models;
+                entry.models = ApiConfig.NormalizeModelList(models);
+                try
                 {
-                    _config.apiKeyProtected = Protect(_config.apiKeyPlain);
+                    SaveConfig();
+                    return true;
                 }
-                SaveConfig();
+                catch (Exception)
+                {
+                    entry.models = oldModels;
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 用配置对话框提交的新清单整体替换配置并写盘；写盘失败时回滚内存中的字段，
+        /// 避免未落盘的值被后续任何一次 SaveConfig（如关闭查看窗口写几何）静默写进文件。
+        /// </summary>
+        public static void ReplaceConfigList(List<ApiConfig> configs, string activeId, int fontSize, int cacheLimit)
+        {
+            lock (SyncRoot)
+            {
+                AppConfig cfg = Config;
+                List<ApiConfig> oldList = cfg.apiConfigs;
+                string oldActive = cfg.activeId;
+                int oldFont = cfg.fontSize;
+                int oldCache = cfg.cacheLimit;
+
+                cfg.apiConfigs = configs == null ? new List<ApiConfig>() : configs;
+                cfg.activeId = activeId == null ? string.Empty : activeId;
+                cfg.fontSize = fontSize;
+                cfg.cacheLimit = cacheLimit;
+                cfg.Normalize();
+                try
+                {
+                    SaveConfig();
+                }
+                catch (Exception)
+                {
+                    cfg.apiConfigs = oldList;
+                    cfg.activeId = oldActive;
+                    cfg.fontSize = oldFont;
+                    cfg.cacheLimit = oldCache;
+                    throw;
+                }
             }
         }
 
@@ -542,6 +1102,175 @@ namespace PromptGenerator
             }
             string json = JsonUtil.Serialize(entries);
             WriteFileAtomic(SavedPath, json);
+        }
+
+        /// <summary>读取提示词缓存（读取失败时返回空列表，详见重载）。</summary>
+        public static List<CacheEntry> LoadCache()
+        {
+            bool failed;
+            return LoadCache(out failed);
+        }
+
+        /// <summary>
+        /// 读取提示词缓存列表。loadFailed 为 true 表示 cache.json 解析失败
+        /// （此时返回空列表，调用方不得把空列表写回，否则会清空缓存）。
+        /// </summary>
+        public static List<CacheEntry> LoadCache(out bool loadFailed)
+        {
+            loadFailed = false;
+            List<CacheEntry> list = new List<CacheEntry>();
+            try
+            {
+                if (!File.Exists(CachePath))
+                {
+                    return list;
+                }
+                string json = ReadAllText(CachePath);
+                if (string.IsNullOrEmpty(json) || json.Trim().Length == 0)
+                {
+                    return list;
+                }
+                List<CacheEntry> loaded = JsonUtil.Deserialize<List<CacheEntry>>(json);
+                if (loaded != null)
+                {
+                    for (int i = 0; i < loaded.Count; i++)
+                    {
+                        CacheEntry e = loaded[i];
+                        if (e == null)
+                        {
+                            continue;
+                        }
+                        if (e.time == null) { e.time = string.Empty; }
+                        if (e.source == null) { e.source = string.Empty; }
+                        if (e.content == null) { e.content = string.Empty; }
+                        if (e.imagePath == null) { e.imagePath = string.Empty; }
+                        list.Add(e);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                TryBackupCorrupt(CachePath);
+                loadFailed = true;
+            }
+            return list;
+        }
+
+        /// <summary>整体写回提示词缓存列表（临时文件 + 原子替换）。</summary>
+        public static void SaveCache(List<CacheEntry> entries)
+        {
+            Directory.CreateDirectory(AppDir);
+            if (entries == null)
+            {
+                entries = new List<CacheEntry>();
+            }
+            string json = JsonUtil.Serialize(entries);
+            WriteFileAtomic(CachePath, json);
+        }
+
+        /// <summary>
+        /// 插入缓存条日的纯函数：新条目放最前（最新在最上），
+        /// 超过上限后丢弃末尾（最旧）的条目。返回新列表，原列表不变。
+        /// </summary>
+        public static List<CacheEntry> InsertCacheEntry(List<CacheEntry> entries, CacheEntry entry, int limit)
+        {
+            int max = Defaults.NormalizeCacheLimit(limit);
+            List<CacheEntry> result = new List<CacheEntry>();
+            if (entry != null)
+            {
+                result.Add(entry);
+            }
+            if (entries != null)
+            {
+                for (int i = 0; i < entries.Count && result.Count < max; i++)
+                {
+                    if (entries[i] != null)
+                    {
+                        result.Add(entries[i]);
+                    }
+                }
+            }
+            return result;
+        }
+
+        /// <summary>裁剪缓存到指定条数（保留最前的新条目），返回新列表。</summary>
+        public static List<CacheEntry> TrimCache(List<CacheEntry> entries, int limit)
+        {
+            int max = Defaults.NormalizeCacheLimit(limit);
+            List<CacheEntry> result = new List<CacheEntry>();
+            if (entries == null)
+            {
+                return result;
+            }
+            for (int i = 0; i < entries.Count && result.Count < max; i++)
+            {
+                if (entries[i] != null)
+                {
+                    result.Add(entries[i]);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>把一条生成结果写入缓存最前（生成成功后调用；失败不打扰生成流程）。</summary>
+        public static void AddCacheEntry(CacheEntry entry, int limit)
+        {
+            lock (SyncRoot)
+            {
+                bool loadFailed;
+                List<CacheEntry> current = LoadCache(out loadFailed);
+                if (loadFailed)
+                {
+                    // 损坏文件已备份为 .bad，缓存本身可丢弃
+                    current = new List<CacheEntry>();
+                }
+                List<CacheEntry> next = InsertCacheEntry(current, entry, limit);
+                SaveCache(next);
+            }
+        }
+
+        /// <summary>返回移除指定下标集合后的缓存新列表（原列表不变）。</summary>
+        public static List<CacheEntry> RemoveCacheIndices(List<CacheEntry> entries, IList<int> indices)
+        {
+            List<CacheEntry> remaining = new List<CacheEntry>();
+            if (entries == null)
+            {
+                return remaining;
+            }
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (indices != null && indices.Contains(i))
+                {
+                    continue;
+                }
+                remaining.Add(entries[i]);
+            }
+            return remaining;
+        }
+
+        /// <summary>批量删除缓存事务：写盘成功才交出提交后的列表，写盘失败时原列表不变。</summary>
+        public static bool TryRemoveCacheIndices(List<CacheEntry> entries, IList<int> indices,
+            Action<List<CacheEntry>> save, out List<CacheEntry> committed, out string error)
+        {
+            committed = null;
+            error = string.Empty;
+            if (save == null)
+            {
+                error = "内部错误：未提供写盘委托。";
+                return false;
+            }
+            List<CacheEntry> remaining = RemoveCacheIndices(entries, indices);
+            try
+            {
+                save(remaining);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            committed = remaining;
+            return true;
         }
 
         /// <summary>
@@ -688,24 +1417,40 @@ namespace PromptGenerator
             }
         }
 
-        /// <summary>错误信息脱敏：把可能出现的 Key 片段替换掉。</summary>
+        /// <summary>错误信息脱敏：把可能出现的 Key 片段（所有已配置条目）替换掉。</summary>
         public static string Sanitize(string message)
         {
             if (string.IsNullOrEmpty(message))
             {
                 return string.Empty;
             }
-            string plain = null;
+            List<string> keys = new List<string>();
             try
             {
-                plain = Config.apiKeyPlain;
+                AppConfig cfg = Config;
+                if (cfg != null && cfg.apiConfigs != null)
+                {
+                    for (int i = 0; i < cfg.apiConfigs.Count; i++)
+                    {
+                        ApiConfig entry = cfg.apiConfigs[i];
+                        if (entry != null && !string.IsNullOrEmpty(entry.apiKeyPlain))
+                        {
+                            keys.Add(entry.apiKeyPlain);
+                        }
+                    }
+                }
             }
             catch (Exception)
             {
-                plain = null;
+                // 配置未就绪时不脱敏
             }
-            if (!string.IsNullOrEmpty(plain) && plain.Length >= 6)
+            for (int i = 0; i < keys.Count; i++)
             {
+                string plain = keys[i];
+                if (plain.Length < 6)
+                {
+                    continue;
+                }
                 message = message.Replace(plain, "***");
                 // 同时屏蔽常见的前缀/后缀片段
                 if (plain.Length > 12)

@@ -372,14 +372,84 @@ namespace PromptGenerator
         }
 
         /// <summary>
+        /// 从原始图片路径现场生成缩略图预览（不落盘，供提示词缓存页使用）：
+        /// 等比缩放到最大 250×200。原图缺失或解码失败时返回 false，调用方显示占位。
+        /// </summary>
+        public static bool TryCreateThumbnailPreview(string sourcePath, out ImagePreview preview, out string error)
+        {
+            preview = null;
+            error = string.Empty;
+            if (string.IsNullOrEmpty(sourcePath))
+            {
+                error = "图片路径为空。";
+                return false;
+            }
+            try
+            {
+                byte[] bytes = File.ReadAllBytes(sourcePath);
+                if (bytes.Length == 0)
+                {
+                    error = "图片内容为空。";
+                    return false;
+                }
+                using (MemoryStream input = new MemoryStream(bytes, false))
+                using (Image source = Image.FromStream(input))
+                {
+                    int width = source.Width;
+                    int height = source.Height;
+                    if (width <= 0 || height <= 0)
+                    {
+                        error = "图片尺寸异常。";
+                        return false;
+                    }
+                    double scale = Math.Min(
+                        (double)Defaults.ThumbMaxWidth / width,
+                        (double)Defaults.ThumbMaxHeight / height);
+                    int thumbWidth = Math.Max(1, (int)Math.Round(width * scale));
+                    int thumbHeight = Math.Max(1, (int)Math.Round(height * scale));
+
+                    Bitmap thumb = new Bitmap(thumbWidth, thumbHeight);
+                    try
+                    {
+                        using (Graphics graphics = Graphics.FromImage(thumb))
+                        {
+                            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            graphics.SmoothingMode = SmoothingMode.HighQuality;
+                            graphics.DrawImage(source, 0, 0, thumbWidth, thumbHeight);
+                        }
+                        preview = new ImagePreview(thumb, null);
+                        return true;
+                    }
+                    catch (Exception)
+                    {
+                        thumb.Dispose();
+                        throw;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                error = "图片预览失败：" + ex.Message;
+                return false;
+            }
+        }
+
+        /// <summary>
         /// best-effort 删除缩略图文件。传入的只应是文件名，
         /// 这里再做一次 Path.GetFileName 净化，避免路径穿越。
         /// </summary>
         public static void TryDeleteThumb(string thumbFile)
         {
+            TryDeleteThumbIn(Storage.ThumbsDir, thumbFile);
+        }
+
+        /// <summary>在指定缩略图目录下 best-effort 删除文件（纯目录入参，便于离线测试）。</summary>
+        public static void TryDeleteThumbIn(string thumbsDir, string thumbFile)
+        {
             try
             {
-                if (string.IsNullOrEmpty(thumbFile))
+                if (string.IsNullOrEmpty(thumbFile) || string.IsNullOrEmpty(thumbsDir))
                 {
                     return;
                 }
@@ -388,7 +458,7 @@ namespace PromptGenerator
                 {
                     return;
                 }
-                string path = Path.Combine(Storage.ThumbsDir, name);
+                string path = Path.Combine(thumbsDir, name);
                 if (File.Exists(path))
                 {
                     File.Delete(path);

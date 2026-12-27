@@ -41,6 +41,7 @@ namespace PromptGenerator
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
+            AppIcon.Apply(this);
 
             Label label = new Label();
             label.Text = labelText == null ? string.Empty : labelText;

@@ -21,3 +21,6 @@ prompt.txt
 # OS junk
 .DS_Store
 Thumbs.db
+
+# Generated build files
+obj/

@@ -15,7 +15,7 @@ namespace PromptGenerator
         [STAThread]
         private static void Main()
         {
-            // .NET Framework 默认可能协商 TLS 1.0，DeepSeek 会拒绝
+            // .NET Framework 默认可能协商 TLS 1.0，DeepSeek 等接口会拒绝
             try
             {
                 ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072; // Tls12
