@@ -3,8 +3,8 @@
 # 由 tools\GenerateVersionInfo.ps1 在构建时解析并生成 AssemblyInfo 属性，再交给 csc 内嵌
 VSVersionInfo(
     ffi=FixedFileInfo(
-        filevers=(2, 2, 0, 0),
-        prodvers=(2, 2, 0, 0),
+        filevers=(2, 2, 1, 0),
+        prodvers=(2, 2, 1, 0),
         mask=0x3f,
         flags=0x0,
         OS=0x40004,
@@ -19,12 +19,12 @@ VSVersionInfo(
                 [
                     StringStruct('CompanyName', 'petrel-cn & LanZi'),
                     StringStruct('FileDescription', 'Prompt Generator - 绘图提示词生成器'),
-                    StringStruct('FileVersion', '2.2.0.0'),
+                    StringStruct('FileVersion', '2.2.1.0'),
                     StringStruct('InternalName', 'PromptGenerator'),
                     StringStruct('LegalCopyright', '© 2026 petrel-cn & LanZi'),
                     StringStruct('OriginalFilename', 'PromptGenerator.exe'),
                     StringStruct('ProductName', 'Prompt Generator'),
-                    StringStruct('ProductVersion', '2.2.0'),
+                    StringStruct('ProductVersion', '2.2.1'),
                     StringStruct('Comments', 'C# WinForms (.NET Framework 4.8)'),
                 ],
             )

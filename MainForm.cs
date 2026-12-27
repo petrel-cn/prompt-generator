@@ -1072,14 +1072,10 @@ namespace PromptGenerator
 
         private void OnAboutClick(object sender, EventArgs e)
         {
-            string dataLocation = Storage.IsPortableDataDir ? "（便携，EXE 同级 data 目录）" : "（用户目录）";
-            string text =
-                "绘图提示词生成器 v" + Defaults.AppVersion + "\r\n" +
-                Defaults.CopyrightLine + "\r\n" +
-                "MIT License（详见随附的 LICENSE 文件：" + Defaults.LicenseUrl + "）\r\n\r\n" +
-                "数据目录：" + Storage.AppDir + "\r\n" + dataLocation + "\r\n\r\n" +
-                "本软件按“原样”提供，不附带任何明示或暗示的担保。";
-            MessageBox.Show(this, text, "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            using (AboutDialog dialog = new AboutDialog())
+            {
+                dialog.ShowDialog(this);
+            }
         }
 
         private void OnViewClick(object sender, EventArgs e)

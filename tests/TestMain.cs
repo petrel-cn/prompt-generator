@@ -89,7 +89,7 @@ internal static class TestMain
 
     private static void ConstantsTests()
     {
-        Check("版本号为 2.2.0", Defaults.AppVersion == "2.2.0", Defaults.AppVersion);
+        Check("版本号为 2.2.1", Defaults.AppVersion == "2.2.1", Defaults.AppVersion);
         Check("配置结构版本为 3", Defaults.SchemaVersion == 3, Defaults.SchemaVersion.ToString());
         Check("缓存条数默认 20、范围 1~100",
             Defaults.CacheLimitDefault == 20 && Defaults.CacheLimitMin == 1 && Defaults.CacheLimitMax == 100,
