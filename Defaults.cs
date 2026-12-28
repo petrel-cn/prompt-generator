@@ -12,7 +12,7 @@ namespace PromptGenerator
         public const string AppFolderName = "prompt-generator";
 
         /// <summary>程序版本号（与 CHANGELOG 保持一致）。</summary>
-        public const string AppVersion = "2.2.1";
+        public const string AppVersion = "2.2.2";
 
         /// <summary>配置结构版本；旧 config.json 缺该键时视为 0，用于识别升级并迁移配置。</summary>
         public const int SchemaVersion = 3;

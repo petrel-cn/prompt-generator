@@ -29,7 +29,7 @@ rem /win32icon embeds the icon into the exe (Explorer, taskbar and title bar use
   /r:System.Windows.Forms.dll ^
   /r:System.Security.dll ^
   /r:System.Web.Extensions.dll ^
-  Program.cs MainForm.cs ConfigForm.cs ViewForm.cs SaveDialog.cs AboutDialog.cs ^
+  Program.cs MainForm.cs ConfigForm.cs ViewForm.cs SaveDialog.cs ^
   ApiClient.cs Providers.cs AppIcon.cs ImageUtil.cs Storage.cs JsonUtil.cs Defaults.cs ^
   obj\AssemblyInfo.g.cs
 

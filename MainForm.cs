@@ -1072,10 +1072,12 @@ namespace PromptGenerator
 
         private void OnAboutClick(object sender, EventArgs e)
         {
-            using (AboutDialog dialog = new AboutDialog())
-            {
-                dialog.ShowDialog(this);
-            }
+            string text =
+                "绘图提示词生成器 v" + Defaults.AppVersion + "\r\n" +
+                Defaults.CopyrightLine + "\r\n" +
+                "MIT License（详见随附的 LICENSE 文件：" + Defaults.LicenseUrl + "）\r\n\r\n" +
+                "本软件旨在实现 AI绘图提示词 的忠实生成，具体内容由用户自行生成，开发者不对其进行担保";
+            MessageBox.Show(this, text, "关于", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void OnViewClick(object sender, EventArgs e)

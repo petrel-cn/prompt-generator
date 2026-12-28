@@ -89,7 +89,7 @@ internal static class TestMain
 
     private static void ConstantsTests()
     {
-        Check("版本号为 2.2.1", Defaults.AppVersion == "2.2.1", Defaults.AppVersion);
+        Check("版本号为 2.2.2", Defaults.AppVersion == "2.2.2", Defaults.AppVersion);
         Check("配置结构版本为 3", Defaults.SchemaVersion == 3, Defaults.SchemaVersion.ToString());
         Check("缓存条数默认 20、范围 1~100",
             Defaults.CacheLimitDefault == 20 && Defaults.CacheLimitMin == 1 && Defaults.CacheLimitMax == 100,
@@ -1143,6 +1143,27 @@ internal static class TestMain
             object.ReferenceEquals(_savedForWrite, committed), "不是同一对象");
         Check("写盘成功：原列表仍未被改动（由调用方替换引用）",
             entries.Count == 3 && entries[1].title == "B", entries.Count + " 条");
+
+        // RemoveEntries / TryRemoveEntries：已保存记录批量删除
+        List<int> savedPick = new List<int>();
+        savedPick.Add(0);
+        savedPick.Add(2);
+        List<SavedEntry> savedRemoved = Storage.RemoveEntries(entries, savedPick);
+        Check("已保存记录批量删除：保留未选中项且原列表不变",
+            savedRemoved.Count == 1 && savedRemoved[0].title == "B" && entries.Count == 3, savedRemoved.Count + " 条");
+        Check("已保存记录批量删除越界/空值安全",
+            Storage.RemoveEntries(entries, new List<int>()).Count == 3
+            && Storage.RemoveEntries(null, savedPick).Count == 0, "异常");
+
+        ok = Storage.TryRemoveEntries(entries, savedPick, FailSaver, out committed, out error);
+        Check("已保存记录批量删除写盘失败时不提交",
+            !ok && committed == null && error.Length > 0 && entries.Count == 3, ok + " / " + error);
+
+        _savedForWrite = null;
+        ok = Storage.TryRemoveEntries(entries, savedPick, RecordSaver, out committed, out error);
+        Check("已保存记录批量删除写盘成功时交出同一份新列表",
+            ok && committed != null && committed.Count == 1 && object.ReferenceEquals(_savedForWrite, committed),
+            ok ? "提交异常" : error);
     }
 
     private static List<SavedEntry> _savedForWrite;

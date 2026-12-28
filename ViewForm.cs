@@ -9,8 +9,8 @@ namespace PromptGenerator
 {
     /// <summary>
     /// 查看窗口：两个页面在同一窗口内切换。
-    /// 「已保存的提示词」列表（标题 / 用户输入 / 英文提示词 / 缩略图）支持复制、改名、删除、双击回填；
-    /// 「提示词缓存」页（由「查看缓存」进入）只显示时间，支持多选、保存到正式列表、删除、全部删除、返回。
+    /// 「已保存的提示词」列表（标题 / 用户输入 / 英文提示词 / 缩略图）支持复制、改名、多选删除、双击回填；
+    /// 「提示词缓存」页（由「查看缓存」进入）只显示时间，支持多选、保存到正式列表、删除、返回。
     /// 几何与分栏位置在关闭时写入 config.json 的 viewWindow。
     /// </summary>
     public class ViewForm : Form
@@ -37,7 +37,6 @@ namespace PromptGenerator
         private Button _btnCacheCopy;
         private Button _btnCacheSave;
         private Button _btnCacheDelete;
-        private Button _btnCacheDeleteAll;
         private Button _btnCacheBack;
 
         private Panel _savedButtonsPanel;
@@ -81,7 +80,7 @@ namespace PromptGenerator
             _lstEntries.Dock = DockStyle.Fill;
             _lstEntries.IntegralHeight = false;
             _lstEntries.HorizontalScrollbar = true;
-            _lstEntries.SelectionMode = SelectionMode.One;
+            _lstEntries.SelectionMode = SelectionMode.MultiExtended;
             _lstEntries.SelectedIndexChanged += OnSelectionChanged;
             _lstEntries.DoubleClick += OnListDoubleClick;
             // 多选模式下 Ctrl 取消勾选非当前项时 SelectedIndexChanged 可能不触发，
@@ -245,15 +244,9 @@ namespace PromptGenerator
             _btnCacheDelete.Size = new Size(84, 28);
             _btnCacheDelete.Click += OnCacheDeleteClick;
 
-            _btnCacheDeleteAll = new Button();
-            _btnCacheDeleteAll.Text = "全部删除";
-            _btnCacheDeleteAll.Location = new Point(288, 4);
-            _btnCacheDeleteAll.Size = new Size(84, 28);
-            _btnCacheDeleteAll.Click += OnCacheDeleteAllClick;
-
             _btnCacheBack = new Button();
             _btnCacheBack.Text = "返回";
-            _btnCacheBack.Location = new Point(380, 4);
+            _btnCacheBack.Location = new Point(288, 4);
             _btnCacheBack.Size = new Size(84, 28);
             _btnCacheBack.Click += OnCacheBackClick;
 
@@ -264,7 +257,6 @@ namespace PromptGenerator
             _cacheButtonsPanel.Controls.Add(_btnCacheCopy);
             _cacheButtonsPanel.Controls.Add(_btnCacheSave);
             _cacheButtonsPanel.Controls.Add(_btnCacheDelete);
-            _cacheButtonsPanel.Controls.Add(_btnCacheDeleteAll);
             _cacheButtonsPanel.Controls.Add(_btnCacheBack);
 
             Panel buttonHost = new Panel();
@@ -509,6 +501,7 @@ namespace PromptGenerator
                 MessageBox.Show(this,
                     "读取 saved.json 失败：文件内容可能已损坏。\r\n为避免覆盖原有记录，请先修复或移除该文件；原文件已备份为 saved.json.bad。",
                     "已保存的提示词", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                UpdateSavedButtons();
                 return;
             }
 
@@ -518,6 +511,7 @@ namespace PromptGenerator
                 _txtImagePath.Text = string.Empty;
                 _txtContent.Text = "（暂无已保存的提示词）";
                 ClearThumbnail();
+                UpdateSavedButtons();
                 return;
             }
 
@@ -612,7 +606,11 @@ namespace PromptGenerator
 
         private SavedEntry SelectedEntry()
         {
-            int index = _lstEntries.SelectedIndex;
+            if (_lstEntries.SelectedIndices.Count != 1)
+            {
+                return null;
+            }
+            int index = _lstEntries.SelectedIndices[0];
             if (index < 0 || index >= _entries.Count)
             {
                 return null;
@@ -717,8 +715,15 @@ namespace PromptGenerator
         private void ShowCacheThumbnail(string imagePath)
         {
             ClearThumbnail();
-            if (string.IsNullOrEmpty(imagePath) || !File.Exists(imagePath))
+            if (string.IsNullOrEmpty(imagePath))
             {
+                // 记录未关联图片：保持默认占位文案
+                return;
+            }
+            if (!File.Exists(imagePath))
+            {
+                // 图片路径一栏显示的是原图路径，文件已不在：给出缺失提示
+                _lblNoThumb.Text = "原始图片缺失，未能生成缩略图";
                 return;
             }
             try
@@ -749,6 +754,8 @@ namespace PromptGenerator
             }
             if (_lblNoThumb != null)
             {
+                // 每次清空都恢复默认占位文案，避免缓存页的「缺失」提示串到已保存页
+                _lblNoThumb.Text = "（无缩略图）";
                 _lblNoThumb.Visible = true;
             }
             if (_thumbPreview != null)
@@ -795,7 +802,7 @@ namespace PromptGenerator
             _suppressSelection = true;
             try
             {
-                _lstEntries.SelectionMode = SelectionMode.One;
+                _lstEntries.SelectionMode = SelectionMode.MultiExtended;
                 _lstEntries.Items.Clear();
             }
             finally
@@ -834,6 +841,19 @@ namespace PromptGenerator
             if (_showingCache)
             {
                 OnCacheSelectionChanged();
+                return;
+            }
+
+            UpdateSavedButtons();
+            int selectedCount = _lstEntries.SelectedIndices.Count;
+            if (selectedCount != 1)
+            {
+                _txtSource.Text = string.Empty;
+                _txtImagePath.Text = string.Empty;
+                _txtContent.Text = selectedCount > 1
+                    ? "（已选择多条记录；选中单条时才可复制英文或修改标题）"
+                    : string.Empty;
+                ClearThumbnail();
                 return;
             }
 
@@ -916,10 +936,17 @@ namespace PromptGenerator
         private void UpdateCacheButtons()
         {
             int selected = _lstEntries.SelectedIndices.Count;
-            int total = _cacheEntries == null ? 0 : _cacheEntries.Count;
+            _btnCacheCopy.Enabled = selected == 1;
             _btnCacheSave.Enabled = selected == 1;
             _btnCacheDelete.Enabled = selected >= 1;
-            _btnCacheDeleteAll.Enabled = total > 0;
+        }
+
+        private void UpdateSavedButtons()
+        {
+            int selected = _lstEntries.SelectedIndices.Count;
+            _btnCopy.Enabled = selected == 1;
+            _btnRename.Enabled = selected == 1;
+            _btnDelete.Enabled = selected >= 1;
         }
 
         private void OnListDoubleClick(object sender, EventArgs e)
@@ -1035,31 +1062,49 @@ namespace PromptGenerator
 
         private void OnDeleteClick(object sender, EventArgs e)
         {
-            int index = _lstEntries.SelectedIndex;
-            SavedEntry entry = SelectedEntry();
-            if (entry == null)
+            List<int> indices = SelectedIndicesList();
+            if (indices.Count == 0)
             {
-                MessageBox.Show(this, "请先在左侧选择一条记录。", "已保存的提示词",
+                MessageBox.Show(this, "请先在左侧选择要删除的记录。", "已保存的提示词",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            string name = string.IsNullOrEmpty(entry.title) ? "无标题" : entry.title;
-            DialogResult choice = MessageBox.Show(this, "确定删除「" + name + "」？", "已保存的提示词",
+            string question;
+            if (indices.Count == 1)
+            {
+                SavedEntry only = indices[0] < _entries.Count ? _entries[indices[0]] : null;
+                string name = only == null || string.IsNullOrEmpty(only.title) ? "无标题" : only.title;
+                question = "确定删除「" + name + "」？";
+            }
+            else
+            {
+                question = "确定删除选中的 " + indices.Count + " 条记录？";
+            }
+
+            DialogResult choice = MessageBox.Show(this, question, "已保存的提示词",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (choice != DialogResult.Yes)
             {
                 return;
             }
 
-            string thumbFile = entry.thumbFile;
+            // 先收集待删记录的缩略图文件名，写盘成功后再 best-effort 删除
+            List<string> thumbFiles = new List<string>();
+            for (int i = 0; i < indices.Count; i++)
+            {
+                if (indices[i] < _entries.Count && !string.IsNullOrEmpty(_entries[indices[i]].thumbFile))
+                {
+                    thumbFiles.Add(_entries[indices[i]].thumbFile);
+                }
+            }
 
-            // 先算新列表、写盘成功才提交（TryRemoveEntryAt 内部保证顺序）：
-            // 若先改内存再写盘，写盘失败时 ListBox 行号与 _entries 下标会错位一格，
+            // 先算新列表、写盘成功才提交：
+            // 若先改内存再写盘，写盘失败时 ListBox 行号与 _entries 下标会错位，
             // 此后「复制英文」「修改标题」「删除」都会作用到相邻记录
             List<SavedEntry> remaining;
             string error;
-            if (!Storage.TryRemoveEntryAt(_entries, index, Storage.SaveSaved, out remaining, out error))
+            if (!Storage.TryRemoveEntries(_entries, indices, Storage.SaveSaved, out remaining, out error))
             {
                 MessageBox.Show(this, "删除失败：" + error, "已保存的提示词",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1069,7 +1114,10 @@ namespace PromptGenerator
             _entries = remaining;
 
             // 记录已移除，缩略图 best-effort 删除（失败仅残留孤儿文件）
-            ImageUtil.TryDeleteThumb(thumbFile);
+            for (int i = 0; i < thumbFiles.Count; i++)
+            {
+                ImageUtil.TryDeleteThumb(thumbFiles[i]);
+            }
             ReloadList();
         }
 
@@ -1189,42 +1237,6 @@ namespace PromptGenerator
             if (choice != DialogResult.Yes)
             {
                 return;
-            }
-
-            List<CacheEntry> remaining;
-            string error;
-            if (!Storage.TryRemoveCacheIndices(_cacheEntries, indices, Storage.SaveCache, out remaining, out error))
-            {
-                MessageBox.Show(this, "删除失败：" + error, "提示词缓存",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            _cacheEntries = remaining;
-            ReloadCacheList();
-        }
-
-        private void OnCacheDeleteAllClick(object sender, EventArgs e)
-        {
-            if (_cacheEntries == null || _cacheEntries.Count == 0)
-            {
-                MessageBox.Show(this, "暂无缓存记录。", "提示词缓存",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            DialogResult choice = MessageBox.Show(this,
-                "确定删除全部 " + _cacheEntries.Count + " 条缓存记录？", "提示词缓存",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (choice != DialogResult.Yes)
-            {
-                return;
-            }
-
-            List<int> indices = new List<int>();
-            for (int i = 0; i < _cacheEntries.Count; i++)
-            {
-                indices.Add(i);
             }
 
             List<CacheEntry> remaining;

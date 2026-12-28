@@ -1305,6 +1305,50 @@ namespace PromptGenerator
             return true;
         }
 
+        /// <summary>返回移除指定下标集合后的新列表（原列表不变）。</summary>
+        public static List<SavedEntry> RemoveEntries(List<SavedEntry> entries, IList<int> indices)
+        {
+            List<SavedEntry> remaining = new List<SavedEntry>();
+            if (entries == null)
+            {
+                return remaining;
+            }
+            for (int i = 0; i < entries.Count; i++)
+            {
+                if (indices != null && indices.Contains(i))
+                {
+                    continue;
+                }
+                remaining.Add(entries[i]);
+            }
+            return remaining;
+        }
+
+        /// <summary>批量删除已保存记录事务：写盘成功才交出提交后的列表，写盘失败时原列表不变。</summary>
+        public static bool TryRemoveEntries(List<SavedEntry> entries, IList<int> indices,
+            Action<List<SavedEntry>> save, out List<SavedEntry> committed, out string error)
+        {
+            committed = null;
+            error = string.Empty;
+            if (save == null)
+            {
+                error = "内部错误：未提供写盘委托。";
+                return false;
+            }
+            List<SavedEntry> remaining = RemoveEntries(entries, indices);
+            try
+            {
+                save(remaining);
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            committed = remaining;
+            return true;
+        }
+
         /// <summary>
         /// 返回「移除 index 处记录」后的新列表，原列表不变（index 越界时返回等长副本）。
         /// 删除流程必须先拿到这份新列表、写盘成功后再把它换成内存列表：

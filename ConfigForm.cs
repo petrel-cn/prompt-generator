@@ -10,7 +10,7 @@ namespace PromptGenerator
 {
     /// <summary>
     /// 配置对话框：API 配置清单（内置 DeepSeek + 可添加自定义 OpenAI 兼容配置）、
-    /// 字体大小、缓存条数、系统提示词。
+    /// 字体大小、缓存条数、数据目录（只读可复制）、系统提示词。
     /// </summary>
     public class ConfigForm : Form
     {
@@ -31,6 +31,7 @@ namespace PromptGenerator
 
         private ComboBox _cboFontSize;
         private NumericUpDown _numCacheLimit;
+        private TextBox _txtDataDir;
         private TextBox _txtPrompt;
         private Label _lblHint;
 
@@ -100,8 +101,8 @@ namespace PromptGenerator
         private void BuildUi()
         {
             Text = "配置";
-            ClientSize = new Size(780, 652);
-            MinimumSize = new Size(700, 600);
+            ClientSize = new Size(780, 714);
+            MinimumSize = new Size(700, 662);
             StartPosition = FormStartPosition.CenterParent;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -220,16 +221,27 @@ namespace PromptGenerator
             _numCacheLimit.Maximum = Defaults.CacheLimitMax;
             _numCacheLimit.Value = Defaults.CacheLimitDefault;
 
+            // ===== 数据目录（只读，可选中复制） =====
+            Label lblDataDir = MakeLabel("数据目录", 12, 287);
+            _txtDataDir = new TextBox();
+            _txtDataDir.ReadOnly = true;
+            _txtDataDir.BackColor = SystemColors.Window;
+            _txtDataDir.Location = new Point(96, 284);
+            _txtDataDir.Size = new Size(672, 24);
+            _txtDataDir.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _txtDataDir.Text = Storage.AppDir;
+
             // ===== 系统提示词 =====
-            Label lblPrompt = MakeLabel("系统提示词", 12, 287);
+            Label lblPrompt = MakeLabel("系统提示词", 12, 322);
             lblPrompt.AutoSize = true;
 
             _lblHint = new Label();
             _lblHint.Text = "思考模式关闭时不发送相关参数；开启时 DeepSeek 发送 thinking，自定义 API 发送 reasoning_effort。\r\n"
-                + "字体大小只作用于主窗口与查看窗口的「用户输入」「英文提示词」；缓存条数范围 1~100，默认 20。";
+                + "字体大小只作用于主窗口与查看窗口的「用户输入」「英文提示词」；缓存条数范围 1~100，默认 20。\r\n"
+                + "数据目录框只读可复制；便携模式为 EXE 同级 data 目录，回落为 %APPDATA% 下同名目录。";
             _lblHint.ForeColor = SystemColors.GrayText;
             _lblHint.AutoSize = true;
-            _lblHint.Location = new Point(96, 287);
+            _lblHint.Location = new Point(96, 322);
             _lblHint.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             _txtPrompt = new TextBox();
@@ -237,23 +249,23 @@ namespace PromptGenerator
             _txtPrompt.ScrollBars = ScrollBars.Vertical;
             _txtPrompt.WordWrap = true;
             _txtPrompt.AcceptsReturn = true;
-            _txtPrompt.Location = new Point(12, 326);
+            _txtPrompt.Location = new Point(12, 392);
             _txtPrompt.Size = new Size(756, 270);
             _txtPrompt.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
-            _btnNotepad = MakeButton("用记事本打开", 12, 612, 120);
+            _btnNotepad = MakeButton("用记事本打开", 12, 674, 120);
             _btnNotepad.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _btnNotepad.Click += OnNotepadClick;
 
-            _btnRestore = MakeButton("恢复默认", 140, 612, 90);
+            _btnRestore = MakeButton("恢复默认", 140, 674, 90);
             _btnRestore.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
             _btnRestore.Click += OnRestoreClick;
 
-            _btnSave = MakeButton("保存", 592, 612, 84);
+            _btnSave = MakeButton("保存", 592, 674, 84);
             _btnSave.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             _btnSave.Click += OnSaveClick;
 
-            _btnCancel = MakeButton("取消", 684, 612, 84);
+            _btnCancel = MakeButton("取消", 684, 674, 84);
             _btnCancel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
             _btnCancel.DialogResult = DialogResult.Cancel;
             _btnCancel.Click += OnCancelClick;
@@ -262,6 +274,8 @@ namespace PromptGenerator
             Controls.Add(_cboFontSize);
             Controls.Add(lblCacheLimit);
             Controls.Add(_numCacheLimit);
+            Controls.Add(lblDataDir);
+            Controls.Add(_txtDataDir);
             Controls.Add(lblPrompt);
             Controls.Add(_lblHint);
             Controls.Add(_txtPrompt);
